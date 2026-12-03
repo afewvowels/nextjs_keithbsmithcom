@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beam Library</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", Helvetica, Arial, sans-serif; color: #e8e8ee;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8d8f9c; }
+  .title b { color: #c9cad3; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; right: 22px; }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #a4a6b3; max-width: 46em; }
+  .caption code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; color: #c7c9d4; }
+  .picker { position: fixed; top: 14px; right: 14px; display: flex; flex-wrap: wrap; gap: 6px;
+            justify-content: flex-end; max-width: 70vw; }
+  .picker button { font: inherit; font-size: 13px; color: #c9cad3; background: rgba(20,21,28,.82);
+            border: 1px solid #2a2c37; border-radius: 999px; padding: 6px 12px 6px 9px; cursor: pointer; }
+  .picker button i { font-style: normal; display: inline-block; width: 1.4em; color: #6d6f7c; font-size: 11px; }
+  .picker button:hover { border-color: #4a4d5c; color: #fff; }
+  .picker button[aria-pressed="true"] { color: #fff; border-color: #8b8fa3; background: rgba(40,42,54,.9); }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #6d6f7c; text-align: right; }
+  @media (max-width: 640px) {
+    .picker { left: 10px; right: 10px; max-width: none; justify-content: flex-start; top: 40px; }
+    .picker button i { display: none; }
+    .hint { display: none; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #a4a6b3; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="Beam preview: the beam follows your pointer"></canvas>
+<div class="hud title"><b>WePlay</b> · Beam Library 0.19.0</div>
+<div class="picker" id="picker" role="toolbar" aria-label="Beam"></div>
+<div class="hud caption"><h1 id="name"></h1><p id="desc"></p></div>
+<div class="hud hint" id="hint">Point to aim · click to fire again</div>
+<div class="fail" id="fail">This preview needs WebGL 2.</div>
+<script>
+"use strict";
+/* WePlay: Beam Library, web edition.
+   A JavaScript port of the library's path, wander, helix, sparks and bolt modules
+   (lib/*.lua), drawn the way the mod draws them: every piece of a beam is one quad
+   of a glow sprite (the mod's own soft/core/dot/solid PNGs), additively blended,
+   stretched so neighbours overlap by the sprite's 20% fade and crossfade cleanly.
+   1 tile = 1 world unit; y points down, as in Factorio. 60 ticks per second. */
+
+const SPRITES = {soft: "%%SOFT%%", core: "%%CORE%%", dot: "%%DOT%%", solid: "%%SOLID%%"};
+const TAU = Math.PI * 2;
+const SPRITE_FADE = 0.2, SOLID_OVERLAP = 0.06;
+const rnd = Math.random;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerpP = (a, b, t) => ({x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t});
+const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+function frame(a, b) {               // V.frame: unit direction, its normal, length
+  let dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy);
+  if (d < 1e-9) return [1, 0, 0, 1, 0];
+  dx /= d; dy /= d; return [dx, dy, -dy, dx, d];
+}
+
+/* ---------------- lib/path.lua ---------------- */
+const piecesFor = (len, pl) => Math.max(1, Math.floor(len / pl + 0.5));
+function pathLength(pts) { let t = 0; for (let i = 0; i < pts.length - 1; i++) t += dist(pts[i], pts[i + 1]); return t; }
+function arcs(corners, bows, pl) {
+  const out = [corners[0]];
+  for (let i = 0; i < corners.length - 1; i++) {
+    const p = corners[i], q = corners[i + 1], len = dist(p, q), n = piecesFor(len, pl);
+    if (n === 1 || len < 1e-6) { out.push(q); continue; }
+    const bow = (bows[i] || 0) * len;
+    const cx = (p.x + q.x) / 2 - (q.y - p.y) / len * bow, cy = (p.y + q.y) / 2 + (q.x - p.x) / len * bow;
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, u = 1 - t;
+      out.push({x: u * u * p.x + 2 * u * t * cx + t * t * q.x, y: u * u * p.y + 2 * u * t * cy + t * t * q.y});
+    }
+  }
+  return out;
+}
+function smooth(points, pl) {        // Catmull-Rom through every point
+  const n = points.length;
+  if (n < 3) return points.slice();
+  const out = [points[0]];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[Math.max(i - 1, 0)], p1 = points[i], p2 = points[i + 1], p3 = points[Math.min(i + 2, n - 1)];
+    const steps = piecesFor(dist(p1, p2), pl);
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+      out.push({x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y)});
+    }
+  }
+  return out;
+}
+function truncate(points, d) {
+  const out = [points[0]]; let walked = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1], len = dist(a, b);
+    if (walked + len >= d) { out.push(lerpP(a, b, len > 1e-9 ? (d - walked) / len : 1)); return out; }
+    out.push(b); walked += len;
+  }
+  return out;
+}
+function resample(points, step) {    // even spacing; each point gets .s
+  const total = pathLength(points);
+  const out = [{x: points[0].x, y: points[0].y, s: 0}];
+  if (total < 1e-6) return [out, 0];
+  const count = Math.max(1, Math.floor(total / step + 0.5)), spacing = total / count;
+  let seg = 0, segStart = 0, segLen = dist(points[0], points[1]);
+  for (let k = 1; k <= count; k++) {
+    const target = k * spacing;
+    while (seg < points.length - 2 && segStart + segLen < target) {
+      segStart += segLen; seg++; segLen = dist(points[seg], points[seg + 1]);
+    }
+    const t = segLen > 1e-9 ? clamp((target - segStart) / segLen, 0, 1) : 1;
+    const p = lerpP(points[seg], points[seg + 1], t); p.s = target; out.push(p);
+  }
+  return [out, total];
+}
+function pointAlong(points, u) {
+  const total = pathLength(points); let want = total * clamp(u, 0, 1);
+  for (let i = 0; i < points.length - 1; i++) {
+    const p = points[i], q = points[i + 1], len = dist(p, q);
+    if (want <= len || i === points.length - 2) {
+      const t = len > 1e-9 ? clamp(want / len, 0, 1) : 0;
+      return [lerpP(p, q, t), Math.atan2(q.y - p.y, q.x - p.x)];
+    }
+    want -= len;
+  }
+  return [{x: points[0].x, y: points[0].y}, 0];
+}
+
+/* ---------------- lib/wander.lua ---------------- */
+const wave = () => ({f1: 0.6 + rnd() * 0.9, f2: 1.3 + rnd() * 1.4, p1: rnd() * TAU, p2: rnd() * TAU, g: 0.5 + rnd(), q: rnd() * TAU});
+function newWander(o = {}) {
+  const s = {waypoints: o.waypoints ?? 5, amount: o.amount ?? 1.2, max_ratio: o.max_ratio ?? 0.18, speed: o.speed ?? 1,
+    tip: o.tip ?? 0.4, along: o.along ?? 0.2, lane: o.lane ?? 0, lane_length: o.lane_length ?? 8, waves: [], tip_wave: wave()};
+  for (let i = 0; i < s.waypoints; i++) s.waves.push(wave());
+  return s;
+}
+function wanderTip(s, b, tick) {
+  const t = tick / 60 * s.speed, w = s.tip_wave;
+  return {x: b.x + s.tip * Math.sin(t * w.f1 + w.p1), y: b.y + s.tip * Math.sin(t * w.f2 * 0.8 + w.p2)};
+}
+function wanderPoints(s, a, b, tick) {
+  const tip = wanderTip(s, b, tick);
+  const [dx, dy, nx, ny, d] = frame(a, tip);
+  const pts = [a];
+  if (d < 1e-6) { pts.push(tip); return pts; }
+  const t = tick / 60 * s.speed, n = s.waypoints, amp = Math.min(s.amount, d * s.max_ratio);
+  const lane = s.lane * Math.min(1, d / s.lane_length), spacing = d / (n + 1);
+  for (let i = 0; i < n; i++) {
+    const w = s.waves[i], u = (i + 1) / (n + 1), env = Math.sin(Math.PI * u);
+    const lat = lane * env + amp * env * (0.65 * Math.sin(t * w.f1 + w.p1) + 0.35 * Math.sin(t * w.f2 + w.p2));
+    const lon = u * d + s.along * spacing * Math.sin(t * w.g + w.q);
+    pts.push({x: a.x + dx * lon + nx * lat, y: a.y + dy * lon + ny * lat});
+  }
+  pts.push(tip);
+  return pts;
+}
+
+/* ---------------- lib/bolt.lua (shapes kept relative to the two ends) ---------------- */
+const randRange = r => r[0] + rnd() * (r[1] - r[0]);
+function newShape(length, o = {}) {
+  let count = Math.floor(length / (o.segment_length ?? 1.6)) - 1;
+  const jitter = o.jitter ?? 1;
+  if (jitter > 0) count += Math.floor(rnd() * (2 * jitter + 1)) - jitter;
+  count = clamp(count, 0, o.max_corners ?? 6);
+  let swing = Math.min(length * (o.swing ?? 0.3), o.max_swing ?? 2.5);
+  if (o.swing_scale) swing *= randRange(o.swing_scale);
+  const spread = o.spread ?? 1, bow = o.bow ?? 0.35, corners = [], step = 1 / (count + 1);
+  for (let i = 1; i <= count; i++) {
+    const t = step * i + (rnd() - 0.5) * step * 0.6;
+    const side = spread === 1 ? (rnd() * 2 - 1) * swing : (rnd() < 0.5 ? -1 : 1) * Math.pow(rnd(), spread) * swing;
+    corners.push({t, s: side});
+  }
+  const bows = []; for (let i = 0; i <= count; i++) bows.push((rnd() * 2 - 1) * bow);
+  return {corners, bows, swing, bow};
+}
+function twitch(shape, o = {}) {
+  const along = o.along ?? 0.04, side = o.side ?? 0.3, dbow = o.bow ?? 0.1;
+  for (const c of shape.corners) {
+    c.t = clamp(c.t + (rnd() * 2 - 1) * along, 0.05, 0.95);
+    c.s = clamp(c.s + (rnd() * 2 - 1) * side, -shape.swing, shape.swing);
+  }
+  shape.corners.sort((x, y) => x.t - y.t);
+  shape.bows = shape.bows.map(b => clamp(b + (rnd() * 2 - 1) * dbow, -shape.bow, shape.bow));
+}
+function cornerPoints(a, b, shape) {
+  const [, , nx, ny] = frame(a, b), pts = [a];
+  for (const c of shape.corners) pts.push({x: a.x + (b.x - a.x) * c.t + nx * c.s, y: a.y + (b.y - a.y) * c.t + ny * c.s});
+  pts.push(b);
+  return pts;
+}
+const boltPoints = (a, b, shape, pl) => arcs(cornerPoints(a, b, shape), shape.bows, pl);
+function newBranch(o, depth = 0) {
+  const length = randRange(o.length ?? [1, 3.5]) * (depth > 0 ? (o.sub_scale ?? 0.55) : 1);
+  const br = {u: depth > 0 ? randRange([0.3, 0.8]) : randRange([0.1, 0.9]),
+    angle: (rnd() < 0.5 ? -1 : 1) * randRange(o.angle ?? [0.35, 1.25]), length,
+    shape: newShape(length, {segment_length: o.segment_length ?? 1.2, swing: o.swing ?? 0.35, spread: o.spread, swing_scale: o.swing_scale})};
+  if (depth === 0 && rnd() < (o.sub_chance ?? 0.35)) br.child = newBranch(o, 1);
+  return br;
+}
+function newBranches(length, o) {
+  const count = Math.min(o.max ?? 5, Math.floor(length * (o.per_tile ?? 0.3) + rnd()));
+  return Array.from({length: count}, () => newBranch(o, 0));
+}
+function twitchBranches(list, o, t) {
+  for (const br of list) {
+    br.angle += (rnd() * 2 - 1) * 0.2; br.length *= 0.9 + rnd() * 0.2; twitch(br.shape, t);
+    if (br.child) { br.child.angle += (rnd() * 2 - 1) * 0.2; twitch(br.child.shape, t); }
+  }
+  if (list.length && rnd() < (o.swap_chance ?? 0.3)) list[Math.floor(rnd() * list.length)] = newBranch(o, 0);
+}
+function branchPaths(parent, list, pl, out = [], depth = 0) {
+  for (const br of list) {
+    const [start, dir] = pointAlong(parent, br.u), ang = dir + br.angle;
+    const pts = boltPoints(start, {x: start.x + Math.cos(ang) * br.length, y: start.y + Math.sin(ang) * br.length}, br.shape, pl);
+    out.push({pts, depth});
+    if (br.child) branchPaths(pts, [br.child], pl, out, depth + 1);
+  }
+  return out;
+}
+const MOODS = {
+  frantic: {interval: [2, 4], reroll: 0.9, weight: 3, stay: 0.6},
+  normal: {interval: [4, 8], reroll: 0.65, weight: 4, stay: 0.6},
+  calm: {interval: [8, 16], reroll: 0.15, weight: 3, stay: 0.5},
+};
+function pickMood() {
+  let r = rnd() * 10;
+  for (const k in MOODS) { r -= MOODS[k].weight; if (r <= 0) return k; }
+  return "normal";
+}
+function nextStep(z) {
+  if (!z.mood || rnd() > MOODS[z.mood].stay) z.mood = pickMood();
+  const m = MOODS[z.mood];
+  return {interval: Math.round(randRange(m.interval)), reroll: rnd() < m.reroll};
+}
+
+/* ---------------- lib/sparks.lua ---------------- */
+function newSparks(o) {
+  return {rate: o.rate ?? 1.2, speed: o.speed ?? 0.13, speed_jitter: o.speed_jitter ?? 0.6, lift: o.lift ?? 0.08,
+    gravity: o.gravity ?? 0.009, bounce: o.bounce ?? 0.35, friction: o.friction ?? 0.6, life: o.life ?? 22,
+    life_jitter: o.life_jitter ?? 0.5, streak: o.streak ?? 3.5, min_streak: o.min_streak ?? 0.1, max: o.max ?? 40,
+    inward: o.inward ? Object.assign({radius: 3, radius_jitter: 0.35, swirl: 0.8, accel: 0.006, spin: 1, kill: 0.12, squash: 1}, o.inward) : null,
+    layers: o.layers, acc: 0, list: [], cx: 0, cy: 0};
+}
+function spawnSpark(s, pos) {
+  if (s.list.length >= s.max) return;
+  if (s.inward) {
+    const r0 = s.inward.radius * (1 - s.inward.radius_jitter * rnd());
+    s.list.push({r: r0, r0, ang: rnd() * TAU, v: s.speed * (1 - s.speed_jitter * rnd()), age: 0, life: s.life * (1 - s.life_jitter * rnd())});
+    return;
+  }
+  const ang = rnd() * TAU, sp = s.speed * (1 - s.speed_jitter * rnd());
+  s.list.push({x: pos.x, y: pos.y, z: 0.05, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+    vz: s.lift * (0.4 + 0.6 * rnd()), age: 0, life: s.life * (1 - s.life_jitter * rnd())});
+}
+function stepSparks(s, pos, emitting) {      // one tick
+  if (pos) { s.cx = pos.x; s.cy = pos.y; }
+  if (emitting && pos) { s.acc += s.rate; while (s.acc >= 1) { spawnSpark(s, pos); s.acc -= 1; } }
+  const keep = [];
+  for (const p of s.list) {
+    p.age++;
+    if (s.inward) {
+      const o = s.inward; p.pr = p.r; p.pa = p.ang;
+      p.v += o.accel; p.r -= p.v;
+      const side = o.swirl * s.speed * p.r0 / Math.max(p.r, 0.3);
+      p.ang += o.spin * Math.min(side / Math.max(p.r, 0.3), 0.6);
+      if (p.age < p.life && p.r > o.kill) keep.push(p);
+    } else {
+      p.px = p.x; p.py = p.y - p.z;
+      p.x += p.vx; p.y += p.vy; p.z += p.vz; p.vz -= s.gravity;
+      if (p.z < 0) { p.z = 0; p.vz = -p.vz * s.bounce; p.vx *= s.friction; p.vy *= s.friction; }
+      if (p.age < p.life) keep.push(p);
+    }
+  }
+  s.list = keep;
+}
+function sparkSegments(s) {
+  const segs = [];
+  for (const p of s.list) {
+    let x, y, dx, dy, f;
+    if (s.inward) {
+      const q = s.inward.squash;
+      x = s.cx + Math.cos(p.ang) * p.r; y = s.cy + Math.sin(p.ang) * p.r * q;
+      dx = x - (s.cx + Math.cos(p.pa ?? p.ang) * (p.pr ?? p.r)); dy = y - (s.cy + Math.sin(p.pa ?? p.ang) * (p.pr ?? p.r) * q);
+      f = Math.min(1, p.age / 4) * (0.45 + 0.55 * (1 - p.r / p.r0));
+    } else {
+      x = p.x; y = p.y - p.z; dx = p.vx; dy = p.vy - p.vz;
+      f = Math.sqrt(Math.max(0, 1 - p.age / p.life));
+    }
+    const sp = Math.hypot(dx, dy), len = Math.max(sp * s.streak, s.min_streak);
+    const ux = sp > 1e-6 ? dx / sp : 1, uy = sp > 1e-6 ? dy / sp : 0;
+    segs.push({ax: x - ux * len, ay: y - uy * len, bx: x, by: y, w: 0.6 + 0.4 * f, i: s.inward ? f : f * f});
+  }
+  return segs;
+}
+
+/* ---------------- drawing: one quad per piece, batched by sprite ---------------- */
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl2", {antialias: true, alpha: false});
+if (!gl) document.getElementById("fail").style.display = "grid";
+
+const BATCH_ORDER = ["soft", "core", "dot", "solid"];
+const batches = {};
+for (const k of BATCH_ORDER) batches[k] = {data: new Float32Array(9 * 4096), n: 0};
+function quad(sprite, cx, cy, ux, uy, hl, hw, r, g, b, a) {
+  const B = batches[sprite];
+  if (B.n * 9 >= B.data.length) { const d = new Float32Array(B.data.length * 2); d.set(B.data); B.data = d; }
+  const o = B.n++ * 9, D = B.data;
+  D[o] = cx; D[o + 1] = cy; D[o + 2] = ux * hl; D[o + 3] = uy * hl; D[o + 4] = hw; D[o + 5] = r; D[o + 6] = g; D[o + 7] = b; D[o + 8] = a;
+}
+/* A piece from a to b, stretched so its faded ends overlap the neighbours (ribbon.lua: x_scale = len / (1 - fade)). */
+function piece(layer, ax, ay, bx, by, w, i, c) {
+  const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+  if (len < 1e-5) return;
+  const solid = layer.sprite === "solid", fade = solid ? SOLID_OVERLAP : SPRITE_FADE;
+  const col = (!layer.own_color && c) || layer.color;
+  const k = (layer.intensity ?? 1) * i;
+  if (solid) quad("solid", (ax + bx) / 2, (ay + by) / 2, dx / len, dy / len, len / (1 - fade) / 2, layer.width * w / 2, col[0] * k, col[1] * k, col[2] * k, 1);
+  else quad(layer.sprite, (ax + bx) / 2, (ay + by) / 2, dx / len, dy / len, len / (1 - fade) / 2, layer.width * w / 2, col[0] * k, col[1] * k, col[2] * k, 1);
+}
+function glowDot(x, y, size, col, k) { quad("dot", x, y, 1, 0, size / 2, size / 2, col[0] * k, col[1] * k, col[2] * k, 1); }
+function drawPath(layers, pts, colorAt, total) {
+  for (const L of layers) {
+    for (let j = 0; j < pts.length - 1; j++) {
+      const a = pts[j], b = pts[j + 1];
+      piece(L, a.x, a.y, b.x, b.y, 1, 1, colorAt ? colorAt((a.s + b.s) / 2, total) : null);
+    }
+  }
+}
+
+/* ---------------- lib/beam.lua (the parts a preview needs) ---------------- */
+class Beam {
+  constructor(o) {
+    this.o = o;
+    this.wander = o.path === "wander" ? newWander(o.wander) : null;
+    this.helix = o.helix ? Object.assign({strands: 2, radius: 0.35, pitch: 1.2, spin: 1.5, pinch_start: 0.6, pinch_end: 0.15, step: 0.2}, o.helix) : null;
+    this.sparks = o.sparks ? newSparks(o.sparks) : null;
+    this.fire();
+  }
+  fire() { this.grown = this.o.grow_speed ? 0 : Infinity; this.shape = null; this.lastRepath = -1e9; }
+  get reached() { return this.grown >= (this.len ?? Infinity); }
+  tick(tick, a, b) {
+    if (this.o.grow_speed) this.grown += this.o.grow_speed;
+    if (this.o.path === "arcs" && (tick - this.lastRepath >= (this.o.repath_ticks ?? 6) || !this.shape)) {
+      this.shape = newShape(dist(a, b), Object.assign({bow: 0.35}, this.o.jagged)); this.lastRepath = tick;
+    }
+    if (this.sparks) stepSparks(this.sparks, this.tip, this.reached && this.tip);
+  }
+  draw(tick, a, b) {
+    const o = this.o;
+    let pts;
+    if (o.path === "wander") pts = smooth(wanderPoints(this.wander, a, b, tick), 0.25);
+    else if (o.path === "arcs") pts = boltPoints(a, b, this.shape || newShape(dist(a, b), o.jagged), 0.25);
+    else pts = [a, b];
+    const full = pathLength(pts); this.len = full;
+    if (this.grown < full) pts = truncate(pts, Math.max(0.01, this.grown));
+    let pl = o.piece_length ?? 0.35;
+    const L = Math.min(full, this.grown);
+    if (o.max_pieces && L / pl > o.max_pieces) pl = L / o.max_pieces;
+    const [res, total] = resample(pts, pl);
+    this.tip = res[res.length - 1];
+    drawPath(o.layers, res, o.colorAt ? (s, T) => o.colorAt(s, full, tick) : null, total);
+
+    if (this.helix) this.drawHelix(pts, tick);
+    const reached = this.grown >= full;
+    if (o.tip && reached) glowDot(this.tip.x, this.tip.y, o.tip.size, o.tip.color, o.tip.intensity * (0.92 + 0.08 * Math.sin(tick * 0.8)));
+    if (o.light && reached) glowDot(this.tip.x, this.tip.y, o.light.scale * 3.2, o.light.color, o.light.intensity * 0.22);
+    if (this.sparks) {
+      for (const sg of sparkSegments(this.sparks)) for (const Ly of this.sparks.layers) piece(Ly, sg.ax, sg.ay, sg.bx, sg.by, sg.w, sg.i);
+    }
+  }
+  drawHelix(pts, tick) {
+    const h = this.helix;
+    let step = h.step;
+    if (h.max_samples) step = Math.max(step, pathLength(pts) / h.max_samples);
+    const [S, total] = resample(pts, step);
+    const t = tick / 60, m = S.length;
+    const strands = Array.from({length: h.strands}, () => []);
+    for (let i = 0; i < m; i++) {
+      const p = S[i], prev = S[Math.max(i - 1, 0)], nxt = S[Math.min(i + 1, m - 1)];
+      const [, , nx, ny] = frame(prev, nxt);
+      let env = 1;
+      if (h.pinch_start > 0) env = Math.min(env, p.s / h.pinch_start);
+      if (h.pinch_end > 0) env = Math.min(env, (total - p.s) / h.pinch_end);
+      const r = h.radius * clamp(env, 0, 1);
+      for (let k = 0; k < h.strands; k++) {
+        const th = TAU * (p.s / h.pitch - h.spin * t + k / h.strands);
+        const off = r * Math.sin(th);
+        strands[k].push({x: p.x + nx * off, y: p.y + ny * off, z: Math.cos(th)});
+      }
+    }
+    strands.forEach((st, k) => {
+      const col = h.strand_colors ? h.strand_colors[k % h.strand_colors.length] : null;
+      for (let i = 0; i < st.length - 1; i++) {
+        const a = st[i], b = st[i + 1], f = ((a.z + b.z) / 2 + 1) / 2;   // depth: 1 = in front
+        for (const Ly of h.layers) piece(Ly, a.x, a.y, b.x, b.y, 0.55 + 0.45 * f, 0.25 + 0.75 * f, col);
+      }
+    });
+  }
+}
+
+/* Many overlapping bolts with moods, twitches and branches (the Tesla look, drawn with ribbons). */
+class Storm {
+  constructor(o) {
+    this.o = o;
+    this.zaps = o.colors.map(c => ({color: c, mood: null, next: 0, shape: null, branches: [], jit: []}));
+  }
+  fire() { for (const z of this.zaps) z.next = 0; }
+  tick(tick, a, b) {
+    const d = dist(a, b);
+    for (const z of this.zaps) {
+      if (tick < z.next) continue;
+      const st = nextStep(z);
+      if (st.reroll || !z.shape) { z.shape = newShape(d, this.o.shape); z.branches = newBranches(d, this.o.branch); }
+      else { twitch(z.shape, {side: 0.3}); twitchBranches(z.branches, this.o.branch, {side: 0.2}); }
+      z.jit = Array.from({length: 400}, () => rnd() * 2 - 1);   // fine crackle, rolled with each redraw
+      z.next = tick + st.interval;
+    }
+  }
+  crackle(pts, jit, amt) {
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [, , nx, ny] = frame(pts[i - 1], pts[i + 1]), j = jit[i % jit.length] * amt;
+      out.push({x: pts[i].x + nx * j, y: pts[i].y + ny * j});
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  }
+  draw(tick, a, b) {
+    const o = this.o;
+    for (const z of this.zaps) {
+      if (!z.shape) continue;
+      const main = boltPoints(a, b, z.shape, o.piece_length);
+      const layers = o.layers.map(L => Object.assign({}, L, {color: L.own_color ? L.color : z.color}));
+      drawPath(layers, this.crackle(main, z.jit, o.crackle));
+      for (const bp of branchPaths(main, z.branches, o.piece_length)) {
+        const pts = this.crackle(bp.pts, z.jit.slice(37 * (bp.depth + 1)), o.crackle * 0.8);
+        const n = pts.length;
+        for (const L of layers) for (let j = 0; j < n - 1; j++) {
+          const fadeOut = 1 - j / (n - 1);                           // dead-end branches taper out
+          piece(L, pts[j].x, pts[j].y, pts[j + 1].x, pts[j + 1].y, (0.5 + 0.5 * fadeOut) * (bp.depth ? 0.7 : 0.85), fadeOut * (bp.depth ? 0.55 : 0.75));
+        }
+      }
+    }
+    glowDot(a.x, a.y, 1.4, [0.55, 0.75, 1], 0.9);
+    glowDot(b.x, b.y, 1.2 + 0.2 * Math.sin(tick * 0.9), [0.6, 0.8, 1], 0.9);
+    glowDot(b.x, b.y, 4, [0.35, 0.45, 1], 0.12);
+  }
+}
+
+/* ---------------- lib/presets.lua, plus the two showcase scenes ---------------- */
+const rgb = (r, g, b) => [r, g, b];
+const PRESETS = {
+  proton: () => ({
+    path: "wander", wander: {waypoints: 5, amount: 1.2, speed: 1, tip: 0.4},
+    piece_length: 0.5, max_pieces: 24, grow_speed: 1.2,
+    layers: [
+      {width: 0.75, color: rgb(1, 0.38, 0.1), intensity: 0.5, sprite: "soft"},
+      {width: 0.22, color: rgb(1, 0.85, 0.65), intensity: 1, sprite: "core"}],
+    helix: {strands: 1, radius: 0.22, pitch: 1.4, spin: 2.5, step: 0.24, max_samples: 48,
+      layers: [{width: 0.14, color: rgb(0.45, 0.65, 1), intensity: 0.9, sprite: "core"}]},
+    tip: {size: 1.0, color: rgb(1, 0.6, 0.3), intensity: 0.8},
+    light: {intensity: 0.7, scale: 1.5, color: rgb(1, 0.55, 0.25)},
+    sparks: {rate: 0.5, speed: 0.13, lift: 0.08, gravity: 0.009, life: 18, streak: 3.5, max: 16,
+      layers: [{width: 0.13, color: rgb(1, 0.75, 0.4), intensity: 1.5, sprite: "core"}]},
+  }),
+  helix: () => ({
+    path: "straight", piece_length: 0.5, grow_speed: 1.4,
+    layers: [
+      {width: 0.5, color: rgb(0.36, 0.79, 0.65), intensity: 0.3, sprite: "soft"},
+      {width: 0.1, color: rgb(0.88, 0.96, 0.93), intensity: 0.9, sprite: "core"}],
+    helix: {strands: 2, radius: 0.4, pitch: 1.4, spin: 1.2, step: 0.15,
+      layers: [{width: 0.35, intensity: 0.45, sprite: "soft"}, {width: 0.1, intensity: 1, sprite: "core"}],
+      strand_colors: [rgb(0.36, 0.79, 0.65), rgb(0.69, 0.66, 0.93)]},
+    tip: {size: 0.8, color: rgb(0.6, 0.95, 0.85), intensity: 0.7},
+    light: {intensity: 0.5, scale: 1.2, color: rgb(0.4, 0.9, 0.8)},
+  }),
+  lightning: () => ({
+    path: "arcs", repath_ticks: 6, grow_speed: 2.5,
+    jagged: {segment_length: 1.6, jitter: 1, max_corners: 6, swing: 0.3, max_swing: 2.5},
+    piece_length: 0.3,
+    layers: [
+      {width: 0.6, color: rgb(0.45, 0.6, 1), intensity: 0.55, sprite: "soft"},
+      {width: 0.12, color: rgb(0.9, 0.95, 1), intensity: 1, sprite: "core"}],
+    tip: {size: 0.9, color: rgb(0.7, 0.8, 1), intensity: 0.8},
+  }),
+  storm: () => ({
+    storm: true, piece_length: 0.22, crackle: 0.07,
+    colors: [rgb(0.45, 0.85, 1), rgb(0.3, 0.45, 1), rgb(0.85, 0.9, 1), rgb(0.55, 0.35, 1), rgb(0.4, 0.7, 1), rgb(0.7, 0.6, 1)],
+    shape: {segment_length: 1.1, max_corners: 14, swing: 0.3, max_swing: 3, bow: 0.3, spread: 2, swing_scale: [0.4, 1]},
+    branch: {per_tile: 0.25, max: 4, length: [1, 3.5], spread: 1},
+    layers: [
+      {width: 0.42, intensity: 0.28, sprite: "soft"},
+      {width: 0.085, intensity: 0.85, sprite: "core"},
+      {width: 0.03, color: rgb(1, 1, 1), own_color: true, intensity: 0.35, sprite: "core"}],
+  }),
+  void: () => ({
+    path: "wander", wander: {waypoints: 4, amount: 0.25, speed: 0.35, tip: 0.05, along: 0.1},
+    piece_length: 0.5, max_pieces: 28, grow_speed: 1.4,
+    layers: [
+      {width: 1.0, color: rgb(0.42, 0.08, 0.75), intensity: 0.55, sprite: "soft"},
+      {width: 0.42, color: rgb(0.85, 0.25, 1), intensity: 0.8, sprite: "core"},
+      {width: 0.2, color: rgb(0, 0, 0), sprite: "solid"}],
+    light: {intensity: 0.6, scale: 2, color: rgb(0.6, 0.2, 1)},
+    sparks: {rate: 0.7, speed: 0.03, speed_jitter: 0.5, life: 70, life_jitter: 0.3, streak: 3, max: 30,
+      inward: {radius: 2.5, swirl: 0.9, accel: 0.004},
+      layers: [{width: 0.1, color: rgb(0.9, 0.45, 1), intensity: 1.3, sprite: "core"}]},
+  }),
+};
+/* Per-segment colours (0.17.0): three streams on their own lanes, meeting at the tip. */
+function hsv(h, s, v) {
+  const f = (n) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5), f(3), f(1)];
+}
+function ramp(stops, u) {
+  u = clamp(u, 0, 1) * (stops.length - 1);
+  const i = Math.min(Math.floor(u), stops.length - 2), t = u - i;
+  return [0, 1, 2].map(c => stops[i][c] + (stops[i + 1][c] - stops[i][c]) * t);
+}
+function colorStream(offset, colorAt, core) {
+  return {
+    offset,
+    path: "wander", wander: {waypoints: 5, amount: 1.0, speed: 0.8, tip: 0.15},
+    piece_length: 0.3, max_pieces: 60, grow_speed: 1.3, colorAt,
+    layers: [
+      {width: 0.7, color: rgb(1, 1, 1), intensity: 0.6, sprite: "soft"},
+      core],
+  };
+}
+PRESETS.colors = () => ({multi: [
+  colorStream(-2.6, (s, T, tick) => hsv((((s / T) * 0.95 + 0.5 - tick / 600) % 1 + 1) % 1, 1, 1),
+    {width: 0.08, color: rgb(1, 1, 1), own_color: true, intensity: 0.9, sprite: "core"}),
+  colorStream(0, (s, T) => ramp([[1, 1, 1], [1, 0.95, 0.55], [1, 0.75, 0.15], [1, 0.3, 0.05]], s / T),
+    {width: 0.12, intensity: 0.9, sprite: "core", color: rgb(1, 1, 1)}),
+  colorStream(2.6, (s, T) => ramp([[0.1, 0.9, 1], [0.45, 0.5, 1], [0.75, 0.35, 1], [1, 0.3, 0.9]], s / T),
+    {width: 0.08, color: rgb(0.95, 0.95, 1), own_color: true, intensity: 0.75, sprite: "core"}),
+]});
+
+const SCENES = [
+  {key: "proton", name: "proton", desc: "A wandering stream with a blue filament coiled around it, and sparks at the tip.", code: "presets.proton()"},
+  {key: "helix", name: "helix", desc: "A straight core with two spiraling strands, shaded by depth so the coil reads as 3D.", code: "presets.helix()"},
+  {key: "lightning", name: "lightning", desc: "Tesla-style corners with bowed spans, re-rolled every 6 ticks.", code: "presets.lightning()"},
+  {key: "storm", name: "bolt", desc: "Six bolts that keep their shape, twitch, branch and change mood: frantic, normal or calm.", code: "beamlib.bolt · spread = 2"},
+  {key: "void", name: "void", desc: "A pitch-black core over a purple rim, with sparks spiraling into the tip.", code: "presets.void() · inward sparks"},
+  {key: "colors", name: "per-segment colors", desc: "Gradients and rainbows along any beam; a layer with own_color keeps a white-hot core.", code: "segment .c · own_color"},
+];
+
+/* ---------------- scene, input, loop ---------------- */
+let scene = 0, beams = [], tick = 0;
+function build() {
+  const o = PRESETS[SCENES[scene].key]();
+  beams = o.storm ? [new Storm(o)] : o.multi ? o.multi.map(m => new Beam(m)) : [new Beam(o)];
+  const s = SCENES[scene];
+  document.getElementById("name").textContent = s.name;
+  document.getElementById("desc").innerHTML = s.desc + ` &nbsp;<code>${s.code}</code>`;
+  picker.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === scene)));
+}
+const picker = document.getElementById("picker");
+SCENES.forEach((s, i) => {
+  const b = document.createElement("button");
+  b.innerHTML = `<i>${i + 1}</i>${s.name}`;
+  b.addEventListener("click", (e) => { e.stopPropagation(); scene = i; build(); });
+  b.addEventListener("pointerdown", (e) => e.stopPropagation());
+  picker.appendChild(b);
+});
+
+let W = 0, H = 0, dpr = 1, tile = 32;      // px per tile
+const view = {ox: 0, oy: 0};
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  tile = clamp(Math.min(W / 22, H / 12), 18, 64);
+}
+addEventListener("resize", resize);
+const toWorld = (px, py) => ({x: px / tile, y: py / tile});
+const source = () => toWorld(W * (W < 640 ? 0.12 : 0.16), H * 0.52);
+
+let goal = null, target = null, lastPointer = -1e9;
+function aim(e) {
+  goal = toWorld(e.clientX, e.clientY);
+  lastPointer = performance.now();
+}
+canvas.addEventListener("pointermove", aim);
+canvas.addEventListener("pointerdown", (e) => {
+  aim(e);
+  for (const b of beams) {
+    if (b.sparks && b.tip) for (let i = 0; i < 12; i++) spawnSpark(b.sparks, b.tip);
+    b.fire();
+  }
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (parent !== window) parent.postMessage("museum:close", location.origin); return; }
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= SCENES.length) { scene = n - 1; build(); }
+  if (e.key === "ArrowRight") { scene = (scene + 1) % SCENES.length; build(); }
+  if (e.key === "ArrowLeft") { scene = (scene + SCENES.length - 1) % SCENES.length; build(); }
+  if (e.key === " ") { for (const b of beams) b.fire(); e.preventDefault(); }
+});
+
+/* Streams with an offset run side by side (the colour scene), each on its own rail. */
+function ends(b, s, tg) {
+  const off = b.o.offset;
+  if (!off) return [s, tg];
+  const [, , nx, ny] = frame(s, tg);
+  return [{x: s.x + nx * off, y: s.y + ny * off}, {x: tg.x + nx * off, y: tg.y + ny * off}];
+}
+function autoGoal(t) {                  // when nobody is aiming, the beam sweeps around by itself
+  const s = source(), span = W / tile - s.x;
+  return {x: s.x + span * (0.62 + 0.16 * Math.sin(t * 0.31)), y: H / tile * (0.5 + 0.22 * Math.sin(t * 0.47 + 1))};
+}
+function stepTick() {
+  const s = source();
+  const g = performance.now() - lastPointer < 2500 && goal ? goal : autoGoal(tick / 60);
+  // keep the target at least 3 tiles out, so the beam always has somewhere to go
+  const [dx, dy, , , d] = frame(s, g);
+  const want = d < 3 ? {x: s.x + dx * 3, y: s.y + dy * 3} : g;
+  target = target ? lerpP(target, want, 0.18) : want;
+  for (const b of beams) b.tick(tick, ...ends(b, s, target));
+  tick++;
+}
+
+/* ---------------- WebGL ---------------- */
+let prog, bgProg, vao, ibuf, textures = {};
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+function initGL() {
+  prog = program(`#version 300 es
+    layout(location=0) in vec2 corner;
+    layout(location=1) in vec2 c; layout(location=2) in vec2 along; layout(location=3) in float hw; layout(location=4) in vec4 col;
+    uniform vec2 res; uniform float tile;
+    out vec2 uv; out vec4 vcol;
+    void main(){
+      vec2 dir = along; vec2 n = normalize(vec2(-along.y, along.x)) * hw;
+      vec2 p = (c + dir * corner.x + n * corner.y) * tile;
+      gl_Position = vec4(p / res * 2.0 - 1.0, 0.0, 1.0); gl_Position.y = -gl_Position.y;
+      uv = corner * 0.5 + 0.5; vcol = col;
+    }`, `#version 300 es
+    precision mediump float;
+    in vec2 uv; in vec4 vcol; uniform sampler2D tex; uniform bool solid; out vec4 o;
+    void main(){
+      vec4 t = texture(tex, uv);
+      if (solid) o = vec4(vcol.rgb, t.a);
+      else o = vec4(t.rgb * vcol.rgb, 1.0);
+    }`);
+  bgProg = program(`#version 300 es
+    void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`,
+  `#version 300 es
+    precision highp float; uniform vec2 res; uniform float tile; uniform float dpr; out vec4 o;
+    void main(){
+      vec2 px = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y);
+      vec2 q = px / res - 0.5; q.x *= res.x / res.y;
+      vec3 base = mix(vec3(0.058, 0.062, 0.078), vec3(0.022, 0.024, 0.032), smoothstep(0.1, 0.95, length(q)));
+      vec2 g = mod(px, tile * dpr); float line = step(g.x, dpr) + step(g.y, dpr);
+      o = vec4(base + min(line, 1.0) * 0.022, 1.0);
+    }`);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  ibuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+  const st = 36;
+  [[1, 2, 0], [2, 2, 8], [3, 1, 16], [4, 4, 20]].forEach(([loc, n, off]) => {
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, st, off); gl.vertexAttribDivisor(loc, 1);
+  });
+}
+function loadTextures() {
+  return Promise.all(Object.entries(SPRITES).map(([k, src]) => new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      textures[k] = t; ok();
+    };
+    img.onerror = fail; img.src = src;
+  })));
+}
+function render() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.disable(gl.BLEND);
+  gl.useProgram(bgProg);
+  gl.uniform2f(gl.getUniformLocation(bgProg, "res"), canvas.width, canvas.height);
+  gl.uniform1f(gl.getUniformLocation(bgProg, "tile"), tile);
+  gl.uniform1f(gl.getUniformLocation(bgProg, "dpr"), dpr);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.useProgram(prog); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+  gl.uniform2f(gl.getUniformLocation(prog, "res"), W, H);
+  gl.uniform1f(gl.getUniformLocation(prog, "tile"), tile);
+  gl.enable(gl.BLEND);
+  for (const k of BATCH_ORDER) {
+    const B = batches[k];
+    if (!B.n) continue;
+    const solid = k === "solid";
+    gl.uniform1i(gl.getUniformLocation(prog, "solid"), solid ? 1 : 0);
+    if (solid) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    else gl.blendFunc(gl.ONE, gl.ONE);                       // additive: overlapping glow just adds light
+    gl.bindTexture(gl.TEXTURE_2D, textures[k]);
+    gl.bufferData(gl.ARRAY_BUFFER, B.data.subarray(0, B.n * 9), gl.STREAM_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, B.n);
+    B.n = 0;
+  }
+}
+
+let last = 0, acc = 0;
+function frameLoop(now) {
+  acc += Math.min(now - last, 100); last = now;
+  let steps = 0;
+  while (acc >= 1000 / 60 && steps < 6) { stepTick(); acc -= 1000 / 60; steps++; }
+  const s = source(), t = tick + acc / (1000 / 60);
+  for (const b of beams) b.draw(t, ...ends(b, s, target));
+  render();
+  requestAnimationFrame(frameLoop);
+}
+if (gl) {
+  resize(); initGL(); build();
+  const q = new URLSearchParams(location.search).get("beam");
+  const qi = SCENES.findIndex(s => s.key === q || s.name === q);
+  if (qi >= 0) { scene = qi; build(); }
+  loadTextures().then(() => { stepTick(); last = performance.now(); requestAnimationFrame(frameLoop); window.beamsReady = true; });
+}
+</script>
+</body>
+</html>

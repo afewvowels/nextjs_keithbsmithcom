@@ -1,0 +1,275 @@
+/**
+ * The whole collection lives here.
+ *
+ * Museum → Galleries (one room each) → Slots → Works.
+ *
+ * - A gallery has 6 wall slots (two per wall), plus 2 floor-plinth slots when
+ *   `floorPlinths` is on.
+ * - Any wall slot listed in `plinths` shows a plinth against the wall instead of a frame.
+ * - `works[i]` is the id of the work in slot i, or null for a reserved spot.
+ */
+
+export type Link = { label: string; href: string };
+
+export type FeaturedMod = {
+  title: string;
+  catalogue: string;
+  art: string;
+  line: string;
+  href: string;
+};
+
+export type Work = {
+  id: string;
+  title: string;
+  /** Line under the title: internal name, maker, platform */
+  catalogue: string;
+  /** Year and medium */
+  medium: string;
+  /** Key into ART (lib/art.ts) */
+  art: string;
+  /** Short line on the small wall label */
+  tag: string;
+  /** Wall-label text, one string per paragraph */
+  label: string[];
+  notes?: string;
+  links?: Link[];
+  /** A browser-playable piece, served from public/ and opened in the screening room */
+  play?: { src: string; title: string; needs?: string };
+  /** A catalogue work (like WePlay) lists a whole body of work in its panel */
+  catalogueList?: {
+    featured: FeaturedMod[];
+    also: string[];
+    alsoNote?: string;
+    more?: Link;
+  };
+};
+
+export type Wall = "left" | "back" | "right" | "floor";
+/** f: how far along a side wall (0 = front, 1 = back). x: -1 left / +1 right. */
+export type Slot = { wall: Wall; f: number; x: number };
+
+export type Gallery = {
+  slug: string;
+  number: string;
+  name: string;
+  summary: string;
+  works: (string | null)[];
+  plinths?: number[];
+  floorPlinths?: boolean;
+  /** Room rectangle on the map (600 x 300 canvas) */
+  plan: { x: number; y: number; w: number; h: number };
+};
+
+/* Slots walk the room clockwise: left wall near → far, back wall, right wall far → near,
+   then the two floor plinths. */
+export const SLOTS: Slot[] = [
+  { wall: "left", f: 0.36, x: 0 },
+  { wall: "left", f: 0.74, x: 0 },
+  { wall: "back", f: 0, x: -1 },
+  { wall: "back", f: 0, x: 1 },
+  { wall: "right", f: 0.74, x: 0 },
+  { wall: "right", f: 0.36, x: 0 },
+  { wall: "floor", f: 0, x: -1 },
+  { wall: "floor", f: 0, x: 1 },
+];
+
+const PORTAL = "https://mods.factorio.com/mod/";
+export const PORTAL_USER = "https://mods.factorio.com/user/afewvowels";
+
+const mod = (title: string, catalogue: string, art: string, line: string): FeaturedMod => ({
+  title,
+  catalogue,
+  art,
+  line,
+  href: PORTAL + catalogue,
+});
+
+export const WORKS: Record<string, Work> = {
+  weplay: {
+    id: "weplay",
+    title: "WePlay",
+    catalogue: "afewvowels on the Factorio mod portal",
+    medium: "2026– · 40+ Lua mods for Factorio 2.1",
+    art: "weplay",
+    tag: "40+ Factorio mods",
+    label: [
+      "A growing body of modifications for Factorio, the factory-building game, made over a few months of evenings in 2026.",
+      "The works tend toward the personal and the playful: equipment the engineer wears, small vehicles, odd turrets, and quality-of-life fixes found during long Space Exploration and Krastorio 2 runs. Sources are released under the Unlicense.",
+    ],
+    catalogueList: {
+      featured: [
+        mod("Radar Probe Drone Launcher", "WePlayRadarProbeDroneLauncher", "radar", "One-way drones that land and become slow-scanning radar probes."),
+        mod("Junk Cannon", "WePlayJunkCannon", "burst", "An early turret that fires any item as a shotgun spread."),
+        mod("Lightning Rod Equipment", "WePlayLightningRodEquipment", "bolt", "Wear the lightning attractor on Fulgora; charge from the sky."),
+        mod("Window Output Combinator", "WePlayWindowOutputCombinator", "cycle", "Cycles through its input signals at an adjustable rate."),
+        mod("Everything Stacks", "WePlayEverythingStacks", "stack", "Every inserter and loader stacks items on belts."),
+        mod("Cartographer Equipment", "WePlayCartographerEquipment", "map", "A backpack radar charting 256 tiles around you."),
+        mod("Trains Get Radar", "WePlayTrainsGetRadar", "rails", "Every locomotive charts the map as it travels."),
+        mod("Taken for a Ride", "WePlayTakenForARide", "loop", "Trains pick the engineer up instead of running them over."),
+        mod("Taxi Train", "WePlayTaxiLocomotive", "taxi", "A half-size taxi locomotive, modelled in Blender."),
+        mod("Factory Cart", "WePlayFactoryCart", "cart", "A nimble electric cart, in a pastel rainbow edition too."),
+      ],
+      also: [
+        "Choo-Choo Taxi",
+        "Observation Buggy",
+        "Long Haul Logistics",
+        "Tesla Equipment",
+        "Rocket Launcher Equipment",
+        "Burner Module",
+        "Tornado Gun",
+        "Robot Bodies",
+        "Bubble Gun",
+        "Smoke Bomb Belt",
+        "Mr. Fusion",
+        "Sink Last Slot",
+        "Beam Library",
+        "Flight Library",
+      ],
+      alsoNote: "Partial list.",
+      more: { label: "Every mod on the Factorio mod portal", href: PORTAL_USER },
+    },
+  },
+  "tiny-planets": {
+    id: "tiny-planets",
+    title: "Tiny Planets",
+    catalogue: "unity_00_12_ml-agents_tiny_planets",
+    medium: "2019 · Unity, C#, after Sebastian Lague's Procedural Planets · finished in WebGL in 2026",
+    art: "planets",
+    tag: "Playable, WebGL",
+    label: [
+      "A procedural planet generator from CS school: a sphere built from six cube faces, raised into continents, mountains and ridges by layered noise, and coloured by height and latitude. It was meant to grow a creature trained with Unity ML-Agents, but in 2019 only the planet got built.",
+      "Finished in 2026 as a small terrarium. A little family of slugs wanders the land, keeps out of the water, shares the mushrooms and leaves shining trails. The first world is the 2019 planet as it rendered then; the others are new, and Randomize rolls another.",
+    ],
+    play: {
+      src: "/games/tiny-planets/index.html",
+      title: "Tiny Planets",
+      needs: "Drag to spin, scroll to zoom. Follow a slug and steer it with A and D, if you like.",
+    },
+  },
+  "assignment-04": {
+    id: "assignment-04",
+    title: "Assignment 04",
+    catalogue: "unity_00_03_assignment_04 · YSU CSIS 5838",
+    medium: "2019 · Unity, C#, Blender · rebuilt for WebGL in 2026",
+    art: "arena",
+    tag: "Playable, WebGL",
+    label: [
+      "A top-down arena game from CS school. Steer a red ship around a walled yard, scoop up gold rings that try to slip away from you, and shoot the purple monkeys before they catch you. Rolling boulders can collect rings too.",
+      "First built in Unity in 2019, it now plays right here in the browser: the original Blender models and the original physics numbers, rebuilt in plain WebGL. There is no reverse.",
+    ],
+    play: {
+      src: "/games/assignment-04/index.html",
+      title: "Assignment 04",
+      needs: "Needs a keyboard: W to move, A and D to turn, Space to fire.",
+    },
+  },
+  "beam-library": {
+    id: "beam-library",
+    title: "Beam Library",
+    catalogue: "WePlayBeamLib",
+    medium: "2026 · Lua, Factorio 2.1 · shown here in WebGL",
+    art: "beams",
+    tag: "Interactive, WebGL",
+    label: [
+      "The beam effects shared by the WePlay weapons: a wandering proton stream, coiling helix strands, Tesla lightning that twitches and branches, and a void beam with a pitch-black core. In the game, every beam is a ribbon of small glowing sprites, bent and redrawn sixty times a second.",
+      "Here the same maths runs in the browser, drawn with the mod's own glow sprites. The beam follows your pointer; click to fire it again.",
+    ],
+    links: [{ label: "WePlay: Beam Library on the mod portal", href: PORTAL + "WePlayBeamLib" }],
+    play: {
+      src: "/games/beam-library/index.html",
+      title: "Beam Library",
+      needs: "Point to aim, click to fire again. Keys 1 to 6 change the beam.",
+    },
+  },
+};
+
+export const GALLERIES: Gallery[] = [
+  {
+    slug: "games-and-mods",
+    number: "01",
+    name: "Games & Mods",
+    summary: "Factorio mods and small browser games.",
+    works: ["weplay", "tiny-planets", "assignment-04", null, "beam-library", null, null, null],
+    plinths: [3],
+    floorPlinths: true,
+    plan: { x: 20, y: 20, w: 270, h: 120 },
+  },
+  {
+    slug: "3d-and-animation",
+    number: "02",
+    name: "3D & Animation",
+    summary: "Modelling, rendering and medical animation.",
+    works: [null, null, null, null, null, null],
+    plinths: [1, 4],
+    plan: { x: 310, y: 20, w: 270, h: 120 },
+  },
+  {
+    slug: "web-projects",
+    number: "03",
+    name: "Web Projects",
+    summary: "Experiments that live on the internet.",
+    works: [null, null, null, null, null, null],
+    plan: { x: 20, y: 160, w: 270, h: 120 },
+  },
+  {
+    slug: "design",
+    number: "04",
+    name: "Design",
+    summary: "Graphic design and branding.",
+    works: [null, null, null, null, null, null],
+    plinths: [2],
+    plan: { x: 310, y: 160, w: 270, h: 120 },
+  },
+];
+
+export const ENTRANCE = GALLERIES[0];
+
+export function getGallery(slug: string): Gallery | undefined {
+  return GALLERIES.find((g) => g.slug === slug);
+}
+
+export const galleryHref = (g: Gallery) => (g === ENTRANCE ? "/" : `/galleries/${g.slug}`);
+
+export const slotCount = (g: Gallery) => (g.floorPlinths ? 8 : 6);
+
+export const isPlinth = (g: Gallery, i: number) =>
+  SLOTS[i].wall === "floor" || (g.plinths ?? []).includes(i);
+
+export function workAt(g: Gallery, i: number): Work | null {
+  const id = g.works[i];
+  return id ? (WORKS[id] ?? null) : null;
+}
+
+/** Works hung in a gallery, in slot order */
+export const worksIn = (g: Gallery) =>
+  g.works.slice(0, slotCount(g)).filter((id): id is string => !!id).map((id) => WORKS[id]);
+
+/** What the panel says about an empty spot */
+export function reservedWork(g: Gallery, i: number): Work {
+  const s = SLOTS[i];
+  const where = { left: "left wall", right: "right wall", back: "back wall", floor: "middle of the room" }[s.wall];
+  const plinth = isPlinth(g, i);
+  const kind = s.wall === "floor" ? "Floor plinth" : plinth ? "Wall plinth" : "Frame";
+  return {
+    id: `spot-${i + 1}`,
+    title: "Reserved",
+    catalogue: `${kind}, ${where}`,
+    medium: "Open spot",
+    art: "",
+    tag: plinth ? "For an object" : "",
+    label: [plinth ? "This plinth is waiting for an object." : "This frame is waiting for a work."],
+  };
+}
+
+/** URL hash for a slot: the work's id, or spot-N for an empty one */
+export const slotHash = (g: Gallery, i: number) => g.works[i] ?? `spot-${i + 1}`;
+
+export function slotFromHash(g: Gallery, hash: string): number {
+  const n = slotCount(g);
+  const byWork = g.works.slice(0, n).indexOf(hash);
+  if (byWork >= 0) return byWork;
+  const m = /^spot-(\d+)$/.exec(hash);
+  const i = m ? Number(m[1]) - 1 : -1;
+  return i >= 0 && i < n ? i : -1;
+}

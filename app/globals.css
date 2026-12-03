@@ -1,0 +1,1063 @@
+/* ------------------------------------------------------------------
+   keithbsmith.com: a line drawing of a gallery you can stand inside.
+   Off-white plaster, ink lines, one red dot. Set in TeX Gyre Heros, an
+   open-source Helvetica loaded in app/layout.tsx (--font-heros).
+------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+  --wall: #f6f4ef;
+  --frame: #fdfcf9;
+  --ink: #2a2825;
+  --muted: #6e6a62;
+  --rule: #d6d1c6;
+  --accent: #a2382a;
+  --line: 1.5px;
+  --font: var(--font-heros), "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --measure: 38rem;
+  --page: 72rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+html {
+  background: var(--wall);
+  color: var(--ink);
+  font: 16px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: var(--accent);
+}
+
+p {
+  margin: 0 0 1em;
+}
+
+/* Text inside the line-art plates (e.g. WEPLAY) uses the site face too */
+svg text {
+  font-family: var(--font);
+}
+
+.wordmark {
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.eyebrow {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0 0 16px;
+}
+
+/* ================================================================
+   The room
+   ================================================================ */
+
+.museum {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.room {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transition: transform 1.1s cubic-bezier(0.65, 0, 0.25, 1);
+}
+
+.face {
+  position: absolute;
+  transform-style: preserve-3d;
+  transition: opacity 0.5s;
+}
+
+/* Flat illustrated tones, light falling from the left */
+.back {
+  background: #f7f5f0;
+  border: var(--line) solid var(--ink);
+}
+
+.left,
+.right {
+  border-top: var(--line) solid var(--ink);
+  border-bottom: var(--line) solid var(--ink);
+}
+
+.left {
+  background: #f3f1eb;
+}
+
+.right {
+  background: #eeebe4;
+}
+
+.floor {
+  background: #ebe7de;
+}
+
+.ceil {
+  background: #f8f7f3;
+}
+
+.base {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-top: 1px solid var(--ink);
+}
+
+.board {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(42, 40, 37, 0.13);
+}
+
+.rail {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  background: var(--ink);
+}
+
+.can3 {
+  pointer-events: none;
+}
+
+/* Ambient occlusion, painted by lib/room.ts at 25% strength */
+.ao {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.spot {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 253, 245, 0.9), rgba(255, 253, 245, 0));
+}
+
+/* Zoomed in: hide what could sit between the camera and the wall */
+.room.hide-left .left,
+.room.hide-right .right,
+.museum.focused .can3,
+.museum.focused .ped {
+  opacity: 0;
+}
+
+.museum.focused[data-fw="floor"] .p-floor,
+.museum.focused[data-fw="left"] .p-left,
+.museum.focused[data-fw="right"] .p-right,
+.museum.focused[data-fw="back"] .p-back {
+  opacity: 1;
+}
+
+/* ---------- frames, labels, plinths ---------- */
+
+.work {
+  position: absolute;
+  padding: 0;
+  cursor: pointer;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  box-shadow: 0 14px 22px -14px rgba(42, 40, 37, 0.35);
+  transition: transform 0.35s, box-shadow 0.35s, background 0.2s, border-color 0.2s;
+}
+
+.work:hover,
+.work:focus-visible {
+  transform: translateZ(10px);
+  outline: none;
+  box-shadow: 0 24px 34px -16px rgba(42, 40, 37, 0.4);
+}
+
+.work:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.museum.focused .work {
+  transform: none;
+}
+
+.work svg {
+  position: absolute;
+  display: block;
+}
+
+.work.empty {
+  background: rgba(253, 252, 249, 0.35);
+  box-shadow: none;
+  border: 1px dashed #9d968a;
+}
+
+.work.empty:hover,
+.work.empty:focus-visible {
+  transform: none;
+  background: rgba(253, 252, 249, 0.8);
+  border-color: var(--ink);
+}
+
+.work.empty span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  letter-spacing: 0.12em;
+}
+
+.tag {
+  position: absolute;
+  margin: 0;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  line-height: 1.25;
+  text-align: left;
+  font-family: var(--font);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  transition: opacity 0.4s, border-color 0.2s;
+}
+
+button.tag {
+  cursor: pointer;
+}
+
+button.tag:hover,
+button.tag:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.museum.focused .tag {
+  opacity: 0;
+}
+
+.tag b {
+  display: block;
+  font-weight: 700;
+}
+
+.tag i {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.sign {
+  position: absolute;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.sign small {
+  display: block;
+  color: var(--muted);
+  letter-spacing: 0.14em;
+}
+
+.door {
+  position: absolute;
+  padding: 0;
+  cursor: pointer;
+  background: #e4e0d6;
+  border: var(--line) solid var(--ink);
+  border-bottom: 0;
+}
+
+.door::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42%;
+  background: #d9d4c9;
+  border-top: 1px solid var(--ink);
+}
+
+.door span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 30%;
+  text-align: center;
+  color: var(--muted);
+  letter-spacing: 0.14em;
+}
+
+.door:hover,
+.door:focus-visible {
+  background: #ebe8df;
+  outline: none;
+}
+
+.door:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.ped {
+  /* plinth faces have no 3D children: flattening each with its shading layer keeps
+     Chrome's 3D sorting from separating the two when a circle stands across the plinth */
+  transform-style: flat;
+  background: #fbfaf6;
+  border: var(--line) solid var(--ink);
+  transition: opacity 0.4s, background 0.2s;
+}
+
+.ped.side {
+  background: #efece5;
+}
+
+.ped.top {
+  background: var(--frame);
+}
+
+.ped[data-i] {
+  cursor: pointer;
+}
+
+.ped[data-i]:hover {
+  background: #fff;
+}
+
+.ped[data-i]:focus-visible {
+  outline: 3px solid var(--accent);
+}
+
+/* Empty plinths: a dotted circle where the object would stand */
+.orb {
+  transform-style: flat;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #9d968a;
+  border-radius: 50%;
+  background: rgba(253, 252, 249, 0.88);
+  color: var(--muted);
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition: opacity 0.4s, background 0.2s, border-color 0.2s;
+}
+
+.orb:hover {
+  background: #fff;
+  border-color: var(--ink);
+}
+
+.museum.focused .orb {
+  opacity: 0;
+}
+
+/* ---------- overlays ---------- */
+
+.hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 22px;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.hud > * {
+  pointer-events: auto;
+}
+
+.hud .wordmark {
+  margin-right: auto;
+}
+
+.where {
+  color: var(--muted);
+}
+
+.where::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+
+.hbtn {
+  min-height: 40px;
+  padding: 0 14px;
+  background: rgba(246, 244, 239, 0.9);
+  border: 1px solid var(--ink);
+  cursor: pointer;
+}
+
+.hbtn:hover {
+  background: #fff;
+}
+
+.hbtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 5;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(246, 244, 239, 0.9);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  transition: opacity 0.4s;
+}
+
+.museum.focused .hint {
+  opacity: 0;
+}
+
+.crisp {
+  position: absolute;
+  z-index: 3;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  box-shadow: 0 28px 50px -24px rgba(42, 40, 37, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s;
+}
+
+.crisp.on {
+  opacity: 1;
+}
+
+.crisp svg {
+  position: absolute;
+  inset: 9%;
+  width: 82%;
+  height: 82%;
+}
+
+.fade {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--wall);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s;
+}
+
+.fade.on {
+  opacity: 1;
+}
+
+/* ---------- label panel (widths must match panelWidth() in lib/room.ts) ---------- */
+
+.panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  width: min(400px, 36vw);
+  padding: 80px 34px 32px;
+  overflow-y: auto;
+  background: var(--frame);
+  border-left: 1px solid var(--ink);
+  transform: translateX(105%);
+  transition: transform 0.7s cubic-bezier(0.65, 0, 0.25, 1) 0.2s;
+}
+
+.panel.wide {
+  width: min(480px, 40vw);
+}
+
+.panel.open {
+  transform: none;
+}
+
+.panel h2 {
+  font-size: 34px;
+  line-height: 1.05;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+  text-wrap: balance;
+}
+
+.panel .cat,
+.panel .med {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.panel .med {
+  margin-bottom: 20px;
+}
+
+.panel h3,
+.flat-work h3 {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 28px 0 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.notes {
+  font-size: 14px;
+  color: var(--muted);
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+}
+
+.feat {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.feat li {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 4px 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.feat svg {
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--ink);
+  grid-row: span 3;
+}
+
+.feat b {
+  font-size: 15px;
+}
+
+.feat p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.feat a {
+  font-size: 13px;
+}
+
+.also {
+  columns: 2;
+  column-gap: 20px;
+  font-size: 14px;
+  padding-left: 18px;
+  margin: 0 0 6px;
+}
+
+.small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+}
+
+.pnav button {
+  min-height: 44px;
+  padding: 0 16px;
+  background: transparent;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.pnav button:hover {
+  border-color: var(--ink);
+}
+
+.pnav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pnav .back-btn {
+  margin-left: auto;
+  background: var(--ink);
+  color: var(--frame);
+  border-color: var(--ink);
+}
+
+/* ---------- map ---------- */
+
+.map {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(246, 244, 239, 0.82);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+.map.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mapcard {
+  width: min(680px, 100%);
+  padding: 26px 28px 22px;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+}
+
+.mapcard header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 14px;
+}
+
+.mapcard h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.plan {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.plan-walls {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.plan .rm {
+  cursor: pointer;
+}
+
+.plan .rm rect {
+  fill: var(--frame);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  transition: fill 0.2s;
+}
+
+.plan .rm:hover rect,
+.plan .rm:focus-visible rect {
+  fill: #fff3ef;
+}
+
+.plan .rm:focus-visible {
+  outline: none;
+}
+
+.plan .rm.cur rect {
+  fill: #f1ede5;
+}
+
+.plan text {
+  font-family: var(--font);
+  fill: var(--ink);
+}
+
+.plan .n {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  fill: var(--muted);
+}
+
+.plan .t {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.plan .s {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.plan .dot {
+  fill: var(--accent);
+}
+
+/* ---------- screening room: a playable work, full size ---------- */
+
+.play {
+  margin: 22px 0 18px;
+}
+
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 22px;
+  background: var(--accent);
+  color: var(--frame);
+  border: 1px solid var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.play-btn:hover {
+  background: #8a2e22;
+  color: var(--frame);
+}
+
+.play-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.play .small {
+  margin: 8px 0 0;
+}
+
+.theatre {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(42, 40, 37, 0.78);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+.theatre.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.screen {
+  width: min(1280px, 100%, calc((100vh - 130px) * 16 / 9));
+  padding: 14px;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+}
+
+.screen header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 12px;
+}
+
+.screen h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.screen header p {
+  margin: 0 auto 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.screen iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--ink);
+  background: #314d79;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room,
+  .panel,
+  .work,
+  .fade,
+  .map,
+  .theatre {
+    transition-duration: 0.01s !important;
+  }
+}
+
+/* ================================================================
+   Phones: the flat gallery instead of the room
+   ================================================================ */
+
+.flat {
+  display: none;
+  padding: 18px 20px 40px;
+}
+
+@media (max-width: 700px), (pointer: coarse) and (max-width: 900px) {
+  .museum {
+    display: none;
+  }
+
+  .flat {
+    display: block;
+  }
+}
+
+.flat-head {
+  margin-bottom: 40px;
+}
+
+.flat h1 {
+  font-size: 34px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  margin: 0 0 6px;
+}
+
+.flat .sub {
+  color: var(--muted);
+  margin-bottom: 32px;
+}
+
+.flat-work {
+  margin-bottom: 48px;
+}
+
+.flat-work .fr {
+  position: relative;
+  aspect-ratio: 1;
+  margin-bottom: 14px;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+}
+
+.flat-work .fr svg {
+  position: absolute;
+  inset: 9%;
+  width: 82%;
+  height: 82%;
+}
+
+.flat-work h2 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.flat-work .meta {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.flat-nav {
+  border-top: 1px solid var(--ink);
+  padding-top: 16px;
+}
+
+.flat-nav h2 {
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.flat-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flat-nav li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.flat-nav a,
+.flat-nav span {
+  display: block;
+  padding: 12px 0;
+  text-decoration: none;
+}
+
+.flat-nav span {
+  color: var(--muted);
+}
+
+/* ================================================================
+   Plain pages (the 404)
+   ================================================================ */
+
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.page main {
+  flex: 1;
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 1.5rem 4rem;
+}
+
+.site-header {
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.site-footer {
+  width: calc(100% - 3rem);
+  max-width: calc(var(--page) - 3rem);
+  margin: 0 auto;
+  padding: 1.5rem 0;
+  border-top: 1px solid var(--rule);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.site-footer p {
+  margin: 0;
+}
+
+/* ---------- 404: the empty plinth ---------- */
+
+.nf {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: center;
+  padding: 3rem 0 2rem;
+  min-height: 70vh;
+}
+
+.nf-plinth {
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  justify-self: end;
+}
+
+.nf-line {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.nf-front,
+.nf-side,
+.nf-top {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.nf-front {
+  fill: #fbfaf6;
+}
+
+.nf-side {
+  fill: #ece9e2;
+}
+
+.nf-top {
+  fill: #fdfcf9;
+}
+
+.nf-code {
+  font-family: var(--font);
+  font-size: 96px;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  fill: var(--ink);
+}
+
+.nf-label {
+  max-width: 22rem;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  padding: 1.5rem 1.5rem 1.25rem;
+  font-size: 0.9rem;
+}
+
+.nf-label h1 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.nf-label .eyebrow {
+  margin-bottom: 0.75rem;
+}
+
+.nf-meta {
+  color: var(--muted);
+}
+
+.nf-back {
+  margin: 0;
+}
+
+@media (max-width: 700px) {
+  .nf {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    padding-top: 1rem;
+  }
+
+  .nf-plinth {
+    justify-self: center;
+    max-width: 18rem;
+  }
+}

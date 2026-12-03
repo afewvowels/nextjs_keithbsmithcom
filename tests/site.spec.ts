@@ -1,0 +1,121 @@
+import { test, expect, type Page } from "@playwright/test";
+
+/** Collects console errors and uncaught exceptions so a test can assert there were none. */
+function watchForErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(err.message));
+  return errors;
+}
+
+const panel = (page: Page) => page.locator("aside.panel");
+
+test("the entrance is Gallery 01, with works on the walls", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/");
+  await expect(page.locator(".where")).toHaveText(/Gallery 01/);
+  await expect(page.getByRole("button", { name: "WePlay" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tiny Planets" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("clicking a work opens its label panel and catalogue", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "WePlay" }).click();
+  await expect(panel(page)).toHaveClass(/open/);
+  await expect(panel(page).getByRole("heading", { name: "WePlay", level: 2 })).toBeVisible();
+  await expect(panel(page).locator(".feat li")).toHaveCount(10);
+  await expect(page).toHaveURL(/#weplay$/);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(panel(page).getByRole("heading", { name: "Tiny Planets", level: 2 })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).not.toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test("the map walks you to another gallery", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  await page.getByRole("button", { name: "Gallery 02, 3D & Animation" }).click();
+  await expect(page).toHaveURL(/\/galleries\/3d-and-animation$/);
+  await expect(page.locator(".where")).toHaveText(/Gallery 02/);
+});
+
+test("a link with a work's hash walks straight up to it", async ({ page }) => {
+  await page.goto("/galleries/games-and-mods#tiny-planets");
+  await expect(panel(page)).toHaveClass(/open/);
+  await expect(panel(page).getByRole("heading", { name: "Tiny Planets", level: 2 })).toBeVisible();
+});
+
+test("phones get the flat gallery instead of the room", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator(".flat")).toBeVisible();
+  await expect(page.locator(".museum")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Games & Mods", level: 1 })).toBeVisible();
+});
+
+test("unknown rooms are a 404 with the empty plinth", async ({ page }) => {
+  const res = await page.goto("/galleries/inventory-system");
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("Assignment 04 plays in the screening room, and Escape closes it", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/games-and-mods#assignment-04");
+  await expect(panel(page).getByRole("heading", { name: "Assignment 04", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+
+  const theatre = page.locator(".theatre");
+  await expect(theatre).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#game")).toBeAttached();
+  await expect(game.locator("#start")).toBeAttached();
+
+  // the game has focus, and passes Escape up to the museum
+  await game.locator("canvas#game").click();
+  await page.keyboard.press("Escape");
+  await expect(theatre).not.toHaveClass(/on/);
+  await expect(panel(page)).toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test("the game is served as a static page for phones", async ({ page }) => {
+  const res = await page.goto("/games/assignment-04/index.html");
+  expect(res?.status()).toBe(200);
+  await expect(page).toHaveTitle("Assignment 04");
+});
+
+test("Tiny Planets opens in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/games-and-mods#tiny-planets");
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const planet = page.frameLocator(".theatre iframe");
+  await expect(planet.locator("canvas#gl")).toBeAttached();
+  await expect(planet.getByRole("button", { name: "Randomize" })).toBeVisible();
+  await page.locator(".theatre").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("Beam Library opens in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/games-and-mods#beam-library");
+  await expect(panel(page).getByRole("heading", { name: "Beam Library", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const demo = page.frameLocator(".theatre iframe");
+  await expect(demo.locator("canvas#gl")).toBeAttached();
+  await demo.getByRole("button", { name: /void/ }).click();
+  await expect(demo.locator("h1#name")).toHaveText("void");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});

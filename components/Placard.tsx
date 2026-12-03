@@ -1,0 +1,60 @@
+import Link from "next/link";
+import WorkDetails, { Plate } from "./WorkDetails";
+import { GALLERIES, galleryHref, worksIn, type Gallery } from "@/lib/museum";
+
+/**
+ * The phone view of a gallery: works stacked as framed plates with their
+ * labels, then links to the other galleries. Server-rendered, so it is also
+ * what search engines and screen readers get as plain content.
+ */
+export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
+  const works = worksIn(g);
+  return (
+    <div className="flat">
+      <header className="flat-head">
+        <Link href="/" className="wordmark">
+          Keith B. Smith
+        </Link>
+      </header>
+      <h1>{g.name}</h1>
+      <p className="sub">
+        Gallery {g.number} · {works.length ? `${works.length} work${works.length > 1 ? "s" : ""}` : "In preparation"}
+      </p>
+
+      {works.map((w) => (
+        <article key={w.id} id={w.id} className="flat-work">
+          <div className="fr">
+            <Plate art={w.art} />
+          </div>
+          <h2>{w.title}</h2>
+          <p className="meta">
+            {w.catalogue}
+            <br />
+            {w.medium}
+          </p>
+          <WorkDetails work={w} />
+        </article>
+      ))}
+      {!works.length && <p>This gallery is being installed. Check back soon.</p>}
+
+      <nav className="flat-nav" aria-label="Galleries">
+        <h2>Galleries</h2>
+        <ul>
+          {GALLERIES.map((o) => (
+            <li key={o.slug}>
+              {o === g ? (
+                <span aria-current="page">
+                  {o.number} · {o.name}
+                </span>
+              ) : (
+                <Link href={galleryHref(o)}>
+                  {o.number} · {o.name}
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  );
+}

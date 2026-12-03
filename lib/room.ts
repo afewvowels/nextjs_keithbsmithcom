@@ -1,0 +1,433 @@
+/**
+ * The gallery room: a CSS 3D box (back wall, two side walls, floor, ceiling)
+ * with framed works, plinths, track lights and a doorway. Plain DOM, no React:
+ * components/Museum.tsx mounts it and listens for what the visitor clicks.
+ *
+ * Coordinates: origin at the centre of the room's open front, x right, y down,
+ * z toward the visitor. The back wall is at z = -D.
+ */
+
+import { ART } from "./art";
+import { SLOTS, isPlinth, slotCount, workAt, type Gallery } from "./museum";
+
+export type RoomOptions = {
+  /** Gets the "focused" class and data-fw (the wall being looked at) */
+  root: HTMLElement;
+  scene: HTMLElement;
+  room: HTMLElement;
+  /** A sharp 2D copy of a frame, shown once the camera arrives (3D layers go soft up close) */
+  crisp: HTMLElement;
+  fade: HTMLElement;
+  gallery: Gallery;
+  reduceMotion: boolean;
+  onOpen: (slot: number) => void;
+  onClose: () => void;
+  onDoor: () => void;
+};
+
+export type RoomHandle = {
+  open: (slot: number) => void;
+  close: () => void;
+  step: (dir: number) => void;
+  walkOut: (done: () => void) => void;
+  destroy: () => void;
+};
+
+type Geo = { W: number; H: number; D: number; P: number; fs: number; y0: number; bx: number; fx: number };
+
+/** Below this width the doorway is hidden; the Map button does its job */
+export const DOOR_MIN_WIDTH = 900;
+const SHADE = "60,52,40";
+/** Dotted circles over empty plinths, marking where an object would stand */
+const PLINTH_PLACEHOLDERS = true;
+
+const px = (v: number) => v.toFixed(1) + "px";
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
+
+/** Matches the panel widths in globals.css (.panel, .panel.wide) */
+export function panelWidth(W: number, wide: boolean) {
+  return wide ? Math.min(480, W * 0.4) : Math.min(400, W * 0.36);
+}
+
+export function createRoom(o: RoomOptions): RoomHandle {
+  const { root, scene, room, crisp, fade, gallery: g, reduceMotion } = o;
+  const n = slotCount(g);
+  let G: Geo = geom();
+  let focus = -1;
+  let mx = 0, my = 0, ox = 0, oy = 0;
+  /** Zoomed in: where the vanishing point goes (% from centre), so the work is seen head-on */
+  let focusOx = 0;
+  /** While the camera moves, the vanishing point animates on the same CSS curve (not the
+      parallax loop), so the two arrive together; the parallax loop resumes after this time */
+  let originPinnedUntil = 0;
+  const MOVE = "1.1s cubic-bezier(0.65, 0, 0.25, 1)";
+  let raf = 0;
+  let crispTimer: number | undefined;
+  let resizeTimer: number | undefined;
+  const timers: number[] = [];
+
+  function geom(): Geo {
+    const W = window.innerWidth, H = window.innerHeight;
+    return { W, H, D: W * 0.95, P: W * 0.72, fs: Math.min(W * 0.15, H * 0.27), y0: -H * 0.06, bx: W * 0.27, fx: W * 0.33 };
+  }
+  const PL = () => ({ pw: G.W * 0.1, ph: G.H * 0.46, gap: G.W * 0.025 });
+  const FLOOR = () => ({ pw: G.W * 0.085, ph: G.H * 0.26, x: G.W * 0.15, z: -G.D * 0.45 });
+  /** The object space above a plinth (where the dotted circle sits): diameter and centre height */
+  const objectSpace = (pw: number, ph: number) => {
+    const dia = pw * 0.8;
+    return { dia, y: G.H / 2 - ph - dia / 2 - pw * 0.12 };
+  };
+
+  function face(cls: string, w: number, h: number, tf: string, inner = "", attr = "", css = "") {
+    return `<div class="face ${cls}" ${attr} style="width:${px(w)};height:${px(h)};margin:${px(-h / 2)} 0 0 ${px(-w / 2)};transform:${tf};${css}">${inner}</div>`;
+  }
+
+  /** Ambient occlusion: soft darkening from the named edges of a face */
+  function ao(edges: ("top" | "bottom" | "left" | "right")[], s: number) {
+    const dir = { top: "to bottom", bottom: "to top", left: "to right", right: "to left" };
+    const layers = edges.map(
+      (e) => `linear-gradient(${dir[e]},rgba(${SHADE},.04),rgba(${SHADE},.0125) ${px(s * 0.35)},transparent ${px(s)})`,
+    );
+    return `<div class="ao" style="background:${layers.join(",")}"></div>`;
+  }
+
+  /** A frame (or a plinth's wall light and label), in a wall's local 2D coordinates */
+  function hang(i: number, cx: number, cy: number) {
+    const { fs, H } = G, w = workAt(g, i), fsz = fs * 0.055;
+    if (isPlinth(g, i)) {
+      const { pw, ph } = PL(), top = H - ph;
+      return `<div class="spot" style="left:${px(cx - fs * 1.1)};top:${px(top - fs * 1.3)};width:${px(fs * 2.2)};height:${px(fs * 1.9)};opacity:${w ? 0.8 : 0.5}"></div>
+        <button class="tag" data-i="${i}" style="left:${px(cx + pw * 0.75)};top:${px(top - fs * 0.35)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w ? w.title : "Reserved")}</b><i>${esc(w ? w.tag : "For an object")}</i></button>`;
+    }
+    const spot = `<div class="spot" style="left:${px(cx - fs * 1.1)};top:${px(cy - fs * 1.2)};width:${px(fs * 2.2)};height:${px(fs * 1.9)};opacity:${w ? 0.8 : 0.35}"></div>`;
+    const box = `left:${px(cx - fs / 2)};top:${px(cy - fs / 2)};width:${px(fs)};height:${px(fs)}`;
+    if (!w) {
+      return spot + `<button class="work empty" data-i="${i}" aria-label="Reserved frame" style="${box};font-size:${px(fsz)}"><span>Reserved</span></button>`;
+    }
+    const m = fs * 0.09;
+    return spot + `<button class="work" data-i="${i}" aria-label="${esc(w.title)}" style="${box}">
+      <svg viewBox="0 0 100 100" style="left:${px(m)};top:${px(m)};width:${px(fs - 2 * m)};height:${px(fs - 2 * m)}" aria-hidden="true">${ART[w.art] ?? ""}</svg></button>
+      <div class="tag" style="left:${px(cx + fs * 0.58)};top:${px(cy + fs * 0.12)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w.title)}</b><i>${esc(w.tag)}</i></div>`;
+  }
+
+  /** A plinth: five faces standing on the floor. grp = the wall it stands against, or "floor" */
+  function plinth(x: number, z: number, pw: number, ph: number, grp: string, i: number, splitTop = false) {
+    const { H } = G, y = H / 2 - ph / 2, a = pw / 2, c = `ped p-${grp}`;
+    const at = `data-i="${i}"`;
+    const front = grp === "floor" ? `${at} tabindex="0" role="button" aria-label="${esc(workAt(g, i)?.title ?? "Reserved floor plinth")}"` : at;
+    const sideAO = `<div class="ao" style="background:linear-gradient(to top,rgba(${SHADE},.045),transparent ${px(ph * 0.22)})"></div>`;
+    return (
+      face(c, pw, ph, `translate3d(${px(x)},${px(y)},${px(z + a)})`, sideAO, front) +
+      face(c, pw, ph, `translate3d(${px(x)},${px(y)},${px(z - a)}) rotateY(180deg)`, sideAO, at) +
+      face(c + " side", pw, ph, `translate3d(${px(x - a)},${px(y)},${px(z)}) rotateY(-90deg)`, sideAO, at) +
+      face(c + " side", pw, ph, `translate3d(${px(x + a)},${px(y)},${px(z)}) rotateY(90deg)`, sideAO, at) +
+      top(x, H / 2 - ph, z, pw, c, at, splitTop ? grp : "")
+    );
+  }
+
+  /** A plinth's top. With a dotted circle standing across its middle, the top is drawn as two
+      halves meeting under the circle: a circle slicing one face makes Chrome's 3D sorting draw
+      the top doubled. The shared edge gets no border, so it still reads as one surface.
+      (Top faces lie flat: local x = world x, local y = world z, top edge = far side.) */
+  function top(x: number, y: number, z: number, pw: number, cls: string, attr: string, splitFor: string) {
+    const flat = (cx: number, cz: number, w: number, h: number, openEdge = "") =>
+      face(`${cls} top`, w, h, `translate3d(${px(cx)},${px(y)},${px(cz)}) rotateX(90deg)`, "", attr, openEdge ? `border-${openEdge}:0` : "");
+    const q = pw / 4;
+    if (splitFor === "left" || splitFor === "right") {
+      /* the circle stands in an x = const plane: left and right halves */
+      return flat(x - q, z, pw / 2, pw, "right") + flat(x + q, z, pw / 2, pw, "left");
+    }
+    if (splitFor) {
+      /* the circle stands in a z = const plane: far and near halves */
+      return flat(x, z - q, pw, pw / 2, "bottom") + flat(x, z + q, pw, pw / 2, "top");
+    }
+    return flat(x, z, pw, pw);
+  }
+
+  /** Empty plinth placeholder: a dotted circle standing in the middle of the plinth where the
+      object would be, facing out from its wall (or toward the visitor, on the floor) */
+  function orb(x: number, z: number, pw: number, ph: number, grp: string, i: number) {
+    const { dia, y } = objectSpace(pw, ph);
+    const turn = grp === "left" ? " rotateY(90deg)" : grp === "right" ? " rotateY(-90deg)" : "";
+    return `<div class="face orb p-${grp}" data-i="${i}" style="width:${px(dia)};height:${px(dia)};margin:${px(-dia / 2)} 0 0 ${px(-dia / 2)};transform:translate3d(${px(x)},${px(y)},${px(z)})${turn};font-size:${px(G.fs * 0.055)}"><span>Reserved</span></div>`;
+  }
+
+  /** A track-light can, inked on a plane that hangs from the ceiling and faces the visitor */
+  function can(x: number, z: number, aimRight: boolean) {
+    const s = G.H * 0.09;
+    return `<div class="face can3" style="width:${px(s)};height:${px(s)};margin-left:${px(-s / 2)};transform:translate3d(${px(x)},${px(-G.H / 2)},${px(z)})">
+      <svg viewBox="0 0 40 40" width="${px(s)}" height="${px(s)}" style="display:block;overflow:visible${aimRight ? ";transform:scaleX(-1)" : ""}" aria-hidden="true">
+      <rect x="13" y="0" width="14" height="3" fill="#2a2825"/><path d="M20 3 V12" stroke="#2a2825" stroke-width="1.8"/>
+      <g transform="rotate(30 20 13)"><rect x="13" y="12" width="14" height="21" rx="2" fill="#fbfaf6" stroke="#2a2825" stroke-width="1.8"/>
+      <path d="M13 17 H27" stroke="#2a2825" stroke-width="1"/>
+      <ellipse cx="20" cy="33" rx="7" ry="2.4" fill="#fff4cf" stroke="#2a2825" stroke-width="1.5"/></g></svg></div>`;
+  }
+
+  function build() {
+    G = geom();
+    const { W, H, D, P, fs, y0, bx } = G;
+    scene.style.perspective = px(P);
+    const baseH = H * 0.03, base = `<div class="base" style="height:${px(baseH)}"></div>`;
+
+    let back = "", left = "", right = "";
+    SLOTS.slice(0, 6).forEach((s, i) => {
+      if (s.wall === "back") back += hang(i, W / 2 + s.x * bx, H / 2 + y0);
+      if (s.wall === "left") left += hang(i, s.f * D, H / 2 + y0);
+      if (s.wall === "right") right += hang(i, (1 - s.f) * D, H / 2 + y0);
+    });
+
+    const dw = W * 0.15, dh = H * 0.6, door = W >= DOOR_MIN_WIDTH;
+    back += `<div class="sign" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
+        <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</div>`;
+    if (door) {
+      back += `<button class="door" data-door aria-label="Doorway: open the museum map" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span style="font-size:${px(fs * 0.05)}">MAP</span></button>`;
+    }
+
+    /* Tracks stop short of the far wall; cans hang from them, aimed at the nearer wall */
+    const rails = [0.3, 0.7].map((f) => `<div class="rail" style="left:${px(W * f)};height:${px(D * 0.8)}"></div>`).join("");
+    const cans = [0.3, 0.7].map((f) => [0.2, 0.44, 0.68].map((t) => can(W * f - W / 2, -D * t, f > 0.5)).join("")).join("");
+
+    /* Plinths against walls, plus an optional pair on the floor, each with a contact shadow */
+    const { pw, ph, gap } = PL();
+    let plin = "", shadows = "";
+    const addPlinth = (x: number, z: number, w: number, h: number, grp: string, i: number) => {
+      const placeholder = PLINTH_PLACEHOLDERS && !workAt(g, i);
+      plin += plinth(x, z, w, h, grp, i, placeholder);
+      if (placeholder) plin += orb(x, z, w, h, grp, i);
+      shadows += `<div class="ao" style="left:${px(W / 2 + x - w * 1.1)};top:${px(z + D - w * 1.1)};width:${px(w * 2.2)};height:${px(w * 2.2)};border-radius:50%;background:radial-gradient(closest-side,rgba(${SHADE},.08),rgba(${SHADE},.025) 60%,transparent)"></div>`;
+    };
+    (g.plinths ?? []).forEach((i) => {
+      const s = SLOTS[i];
+      if (s.wall === "back") addPlinth(s.x * bx, -D + gap + pw / 2, pw, ph, "back", i);
+      if (s.wall === "left") addPlinth(-W / 2 + gap + pw / 2, -s.f * D, pw, ph, "left", i);
+      if (s.wall === "right") addPlinth(W / 2 - gap - pw / 2, -s.f * D, pw, ph, "right", i);
+    });
+    if (g.floorPlinths) {
+      const f = FLOOR();
+      [6, 7].forEach((i) => addPlinth(SLOTS[i].x * f.x, f.z, f.pw, f.ph, "floor", i));
+    }
+
+    /* Floorboards are separate lines: a repeating gradient here trips a Chrome tiling bug */
+    const boards = Array.from({ length: 11 }, (_, k) => `<div class="board" style="left:${px((W * (k + 1)) / 12)}"></div>`).join("");
+    const s = H * 0.32;
+
+    room.innerHTML =
+      face("back", W, H, `translateZ(${px(-D)})`, ao(["top", "bottom", "left", "right"], s) + back + base) +
+      face("left", D, H, `translateX(${px(-W / 2)}) translateZ(${px(-D / 2)}) rotateY(90deg)`, ao(["top", "bottom", "right"], s) + left + base) +
+      face("right", D, H, `translateX(${px(W / 2)}) translateZ(${px(-D / 2)}) rotateY(-90deg)`, ao(["top", "bottom", "left"], s) + right + base) +
+      face("floor", W, D, `translateY(${px(H / 2)}) translateZ(${px(-D / 2)}) rotateX(90deg)`, boards + ao(["left", "right", "top"], s * 0.9) + shadows) +
+      face("ceil", W, D, `translateY(${px(-H / 2)}) translateZ(${px(-D / 2)}) rotateX(-90deg)`, ao(["left", "right", "bottom"], s * 0.7) + rails) +
+      cans +
+      plin;
+    place(true);
+  }
+
+  /* ---------- camera ---------- */
+
+  /** Camera at eye E looking along angle a; sx slides the picture so the eye sits under a
+      vanishing point moved sideways by sx (see focusOx) */
+  const cam = (E: number[], a: number, sx = 0) =>
+    `translateX(${px(sx)}) translateZ(${px(G.P)}) rotateY(${a}deg) translate3d(${px(-E[0])},${px(-E[1])},${px(-E[2])})`;
+
+  function place(instant = false) {
+    if (instant) {
+      room.style.transition = "none";
+      requestAnimationFrame(() => (room.style.transition = ""));
+    }
+    room.classList.remove("hide-left", "hide-right");
+    root.dataset.fw = focus < 0 ? "" : SLOTS[focus].wall;
+    focusOx = 0;
+    if (focus < 0) {
+      room.style.transform = cam([0, 0, G.P], 0);
+      aimOrigin(instant);
+      return;
+    }
+    const { W, H, D, P, fs, y0, bx } = G, s = SLOTS[focus];
+    const onPlinth = isPlinth(g, focus);
+    /* Frames: the frame fills half the screen height, at eye level. Plinths: the same for the
+       object space above the plinth (the dotted circle), so both close-ups share a scale.
+       dObj = camera distance to the work; d = distance to the wall behind it. */
+    const pl = s.wall === "floor" ? FLOOR() : PL();
+    const space = objectSpace(pl.pw, pl.ph);
+    const dObj = ((onPlinth ? space.dia : fs) * P) / (0.5 * H);
+    /* how far the object space (the middle of the plinth) stands out from the wall */
+    const inset = onPlinth && s.wall !== "floor" ? PL().gap + PL().pw / 2 : 0;
+    const d = dObj + inset;
+    const y = onPlinth ? space.y : y0;
+
+    /* Centre the work in the open space left of the label panel (the panel stops growing at
+       400px, 480 for catalogues, so that space is a different share of each window), and keep
+       what you can see there on the wall: near a corner the camera slides along the wall
+       rather than show past its edge. t = position along the wall, screen-right direction. */
+    const kObj = dObj / P, kWall = d / P, Wp = W - panelWidth(W, !!workAt(g, focus)?.catalogueList);
+    /* The camera stands straight in front of the work, and the vanishing point moves to the
+       middle of the open space (target), so plinths are seen head-on rather than from the
+       room's centre. Everything visible spans target on either side of it. */
+    const target = Wp / 2;
+    focusOx = (target / W - 0.5) * 100;
+    const along = (tf: number, tmin: number, tmax: number) => {
+      const lo = tmin + target * kWall, hi = tmax - target * kWall;
+      const tc = lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, tf));
+      G.fx = target + (tf - tc) / kObj;
+      return tc;
+    };
+
+    let E: number[], a: number;
+    if (s.wall === "floor") {
+      E = [s.x * FLOOR().x, y, FLOOR().z + dObj];
+      a = 0;
+      G.fx = target;
+    } else if (s.wall === "back") {
+      E = [along(s.x * bx, -W / 2, W / 2), y, -D + d];
+      a = 0;
+    } else if (s.wall === "left") {
+      E = [-W / 2 + d, y, -along(s.f * D, 0, D)];
+      a = -90;
+      room.classList.add("hide-right");
+    } else {
+      E = [W / 2 - d, y, along(-s.f * D, -D, 0)];
+      a = 90;
+      room.classList.add("hide-left");
+    }
+    room.style.transform = cam(E, a, target - W / 2);
+    aimOrigin(instant);
+  }
+
+  /** Move the vanishing point with the camera: to the open space when zoomed in, centre when not */
+  function aimOrigin(instant: boolean) {
+    ox = focus < 0 ? 0 : focusOx;
+    oy = 0;
+    scene.style.transition = instant || reduceMotion ? "none" : `perspective-origin ${MOVE}`;
+    scene.style.perspectiveOrigin = `${(50 + ox).toFixed(2)}% 50%`;
+    originPinnedUntil = performance.now() + (instant || reduceMotion ? 0 : 1150);
+  }
+
+  /* ---------- visitor actions ---------- */
+
+  function showCrisp(i: number) {
+    window.clearTimeout(crispTimer);
+    crisp.classList.remove("on");
+    const w = workAt(g, i);
+    if (!w || isPlinth(g, i)) return; /* sharp copy only for real framed works */
+    const sz = G.H * 0.5;
+    Object.assign(crisp.style, { left: px(G.fx - sz / 2), top: px(G.H / 2 - sz / 2), width: px(sz), height: px(sz) });
+    crispTimer = window.setTimeout(() => {
+      crisp.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true">${ART[w.art] ?? ""}</svg>`;
+      crisp.classList.add("on");
+    }, reduceMotion ? 0 : 1100);
+  }
+
+  function open(i: number) {
+    if (i < 0 || i >= n) return;
+    focus = i;
+    root.classList.add("focused");
+    place();
+    showCrisp(i);
+    o.onOpen(i);
+  }
+
+  function close() {
+    if (focus < 0) return;
+    const el = room.querySelector<HTMLElement>(`button[data-i="${focus}"],[tabindex][data-i="${focus}"]`);
+    window.clearTimeout(crispTimer);
+    crisp.classList.remove("on");
+    focus = -1;
+    root.classList.remove("focused");
+    place();
+    el?.focus({ preventScroll: true });
+    o.onClose();
+  }
+
+  const step = (dir: number) => open((((focus < 0 ? 0 : focus) + dir) % n + n) % n);
+
+  function walkOut(done: () => void) {
+    close();
+    room.style.transform = cam([0, G.y0 * 0.3, -G.D * 0.5], 0);
+    timers.push(window.setTimeout(() => fade.classList.add("on"), reduceMotion ? 0 : 650));
+    timers.push(window.setTimeout(done, reduceMotion ? 50 : 1000));
+  }
+
+  /* ---------- events ---------- */
+
+  const onRoomClick = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("[data-door]")) {
+      e.stopPropagation();
+      o.onDoor();
+      return;
+    }
+    const slot = t.closest<HTMLElement>("[data-i]");
+    if (slot) {
+      e.stopPropagation();
+      open(Number(slot.dataset.i));
+    }
+  };
+  const onRoomKey = (e: KeyboardEvent) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[tabindex][data-i]");
+    if (t && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      open(Number(t.dataset.i));
+    }
+  };
+  const onSceneClick = (e: MouseEvent) => {
+    if (focus >= 0 && !(e.target as HTMLElement).closest("[data-i]")) close();
+  };
+  const onPointer = (e: PointerEvent) => {
+    mx = e.clientX / window.innerWidth - 0.5;
+    my = e.clientY / window.innerHeight - 0.5;
+  };
+  const onResize = () => {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      build();
+      if (focus >= 0) {
+        place();
+        showCrisp(focus);
+      }
+    }, 120);
+  };
+
+  /* Parallax: the mouse slides the vanishing point, like leaning your head in the doorway */
+  function tick() {
+    raf = requestAnimationFrame(tick);
+    if (focus >= 0 || reduceMotion || performance.now() < originPinnedUntil) return;
+    if (scene.style.transition) scene.style.transition = "";
+    ox += (mx * -34 - ox) * 0.06;
+    oy += (my * -22 - oy) * 0.06;
+    scene.style.perspectiveOrigin = `${(50 + ox).toFixed(2)}% ${(50 + oy).toFixed(2)}%`;
+  }
+
+  room.addEventListener("click", onRoomClick);
+  room.addEventListener("keydown", onRoomKey);
+  scene.addEventListener("click", onSceneClick);
+  window.addEventListener("pointermove", onPointer);
+  window.addEventListener("resize", onResize);
+  build();
+  tick();
+  /* fade in from the wall colour (covers the walk in from another gallery) */
+  requestAnimationFrame(() => fade.classList.remove("on"));
+
+  return {
+    open,
+    close,
+    step,
+    walkOut,
+    destroy() {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(crispTimer);
+      window.clearTimeout(resizeTimer);
+      timers.forEach((t) => window.clearTimeout(t));
+      room.removeEventListener("click", onRoomClick);
+      room.removeEventListener("keydown", onRoomKey);
+      scene.removeEventListener("click", onSceneClick);
+      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("resize", onResize);
+      room.innerHTML = "";
+      room.style.transform = "";
+      crisp.classList.remove("on");
+      root.classList.remove("focused");
+      root.dataset.fw = "";
+    },
+  };
+}

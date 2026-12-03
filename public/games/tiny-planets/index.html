@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny Planets</title>
+<style>
+  /* Tiny Planets: a terrarium in space. One small procedural world, a few slugs.
+     Deep-space ground, glassy pill controls, the planet carries the colour. */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0c18; color: #eef0ff;
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  body { background: radial-gradient(ellipse farthest-corner at 50% 45%, #232850 0%, #12152b 45%, #07080f 100%) fixed; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { outline: none; touch-action: none; cursor: grab; }
+  #gl.drag { cursor: grabbing; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #pname { color: #b9bfe6; margin-left: 10px; }
+  #munch { color: #b9bfe6; font-size: 14px; white-space: nowrap; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+    padding: 6px; border-radius: 999px; background: rgba(16, 19, 40, 0.72); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; }
+  .bar button, .steer button { font: inherit; color: inherit; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18);
+    min-height: 40px; min-width: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; }
+  .bar button:hover, .steer button:hover { background: rgba(255,255,255,0.18); }
+  .bar button:focus-visible, .steer button:focus-visible { outline: 2px solid #ffd36b; outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: #ffd36b; color: #1a1630; border-color: #ffd36b; }
+  #pidx { min-width: 46px; text-align: center; color: #b9bfe6; font-variant-numeric: tabular-nums; }
+  .hint { left: 0; right: 0; bottom: 78px; text-align: center; color: #9aa0c8; font-size: 13px; margin: 0; pointer-events: none;
+    transition: opacity 0.6s; }
+  .steer { bottom: 84px; left: 0; right: 0; display: none; justify-content: space-between; padding: 0 18px; pointer-events: none; }
+  .steer button { pointer-events: auto; min-width: 64px; min-height: 64px; font-size: 22px; touch-action: none; }
+  @media (pointer: coarse) { .steer { display: flex; } }
+  @media (max-width: 600px) {
+    .bar { border-radius: 22px; width: calc(100vw - 24px); }
+    .top { flex-direction: column; gap: 2px; }
+    #pname { display: block; margin: 2px 0 0; }
+    .steer { bottom: 150px; }
+    .hint { bottom: 222px; }
+  }
+  .touch-only { display: none; }
+  @media (pointer: coarse) { .touch-only { display: inline; } .key-only { display: none; } }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<canvas id="gl" tabindex="0" aria-label="A tiny planet with slugs wandering across it"></canvas>
+<div class="ui top"><div><b>Tiny Planets</b><span id="pname"></span></div><div id="munch">0 mushrooms munched</div></div>
+<p class="ui hint" id="hint"><span class="key-only">Drag to spin · scroll to zoom · A / D or ← / → to steer a slug</span><span class="touch-only">Drag to spin · pinch to zoom · hold ◀ ▶ to steer</span></p>
+<div class="ui steer"><button id="sl" aria-label="Steer left">◀</button><button id="sr" aria-label="Steer right">▶</button></div>
+<nav class="ui bar" aria-label="Planets">
+  <button id="prev" aria-label="Previous planet">‹</button>
+  <span id="pidx">1 / 5</span>
+  <button id="next" aria-label="Next planet">›</button>
+  <button id="rand">Randomize</button>
+  <button id="follow" aria-pressed="false">Follow a slug</button>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+<script>
+'use strict';
+{
+// Tiny Planets (2019, Unity 2019.3, after Sebastian Lague's Procedural Planets), rebuilt in WebGL2.
+// The planet generator follows the original C#: a cube-sphere shaped by layered simplex noise
+// (continents, mountains masked by the continents, ridges) and coloured by ocean/biome gradients.
+
+// ------------------------------------------------------------------ noise
+// 3D simplex noise (Gustavson), with Ken Perlin's permutation as in the original (seed 0).
+const SRC = [151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,
+  247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,
+  71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,
+  1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,
+  123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,
+  70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,
+  238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,
+  127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180];
+const PERM = new Uint8Array(512); for (let i = 0; i < 512; i++) PERM[i] = SRC[i & 255];
+const GR = [1,1,0, -1,1,0, 1,-1,0, -1,-1,0, 1,0,1, -1,0,1, 1,0,-1, -1,0,-1, 0,1,1, 0,-1,1, 0,1,-1, 0,-1,-1];
+const ffloor = (x) => (x >= 0 ? Math.trunc(x) : Math.trunc(x) - 1);
+function simplex(x, y, z) {
+  const F3 = 1 / 3, G3 = 1 / 6;
+  const s = (x + y + z) * F3, i = ffloor(x + s), j = ffloor(y + s), k = ffloor(z + s);
+  const t = (i + j + k) * G3, x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
+  let i1, j1, k1, i2, j2, k2;
+  if (x0 >= y0) {
+    if (y0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+    else if (x0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 0; k2 = 1; }
+    else { i1 = 0; j1 = 0; k1 = 1; i2 = 1; j2 = 0; k2 = 1; }
+  } else {
+    if (y0 < z0) { i1 = 0; j1 = 0; k1 = 1; i2 = 0; j2 = 1; k2 = 1; }
+    else if (x0 < z0) { i1 = 0; j1 = 1; k1 = 0; i2 = 0; j2 = 1; k2 = 1; }
+    else { i1 = 0; j1 = 1; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+  }
+  const x1 = x0 - i1 + G3, y1 = y0 - j1 + G3, z1 = z0 - k1 + G3;
+  const x2 = x0 - i2 + F3, y2 = y0 - j2 + F3, z2 = z0 - k2 + F3;
+  const x3 = x0 - 0.5, y3 = y0 - 0.5, z3 = z0 - 0.5;
+  const ii = i & 255, jj = j & 255, kk = k & 255;
+  let n = 0, tt, g;
+  tt = 0.6 - x0*x0 - y0*y0 - z0*z0;
+  if (tt > 0) { tt *= tt; g = (PERM[ii + PERM[jj + PERM[kk]]] % 12) * 3; n += tt*tt*(GR[g]*x0 + GR[g+1]*y0 + GR[g+2]*z0); }
+  tt = 0.6 - x1*x1 - y1*y1 - z1*z1;
+  if (tt > 0) { tt *= tt; g = (PERM[ii+i1 + PERM[jj+j1 + PERM[kk+k1]]] % 12) * 3; n += tt*tt*(GR[g]*x1 + GR[g+1]*y1 + GR[g+2]*z1); }
+  tt = 0.6 - x2*x2 - y2*y2 - z2*z2;
+  if (tt > 0) { tt *= tt; g = (PERM[ii+i2 + PERM[jj+j2 + PERM[kk+k2]]] % 12) * 3; n += tt*tt*(GR[g]*x2 + GR[g+1]*y2 + GR[g+2]*z2); }
+  tt = 0.6 - x3*x3 - y3*y3 - z3*z3;
+  if (tt > 0) { tt *= tt; g = (PERM[ii+1 + PERM[jj+1 + PERM[kk+1]]] % 12) * 3; n += tt*tt*(GR[g]*x3 + GR[g+1]*y3 + GR[g+2]*z3); }
+  return 32 * n;
+}
+
+// SimpleNoiseFilter / RidgedNoiseFilter
+function evalLayer(L, x, y, z) {
+  let v = 0, f = L.baseRoughness, a = 1, w = 1;
+  const c = L.center || [0, 0, 0];
+  for (let i = 0; i < L.numLayers; i++) {
+    const n = simplex(x*f + c[0], y*f + c[1], z*f + c[2]);
+    if (L.type === 'ridged') { let r = 1 - Math.abs(n); r *= r; r *= w; w = Math.min(1, Math.max(0, r * L.weight)); v += r * a; }
+    else v += (n + 1) * 0.5 * a;
+    f *= L.roughness; a *= L.persistence;
+  }
+  return (v - L.minValue) * L.strength;
+}
+// PlanetShapeGenerator.CalculateUnscaledElevation
+function elevation(P, x, y, z) {
+  const Ls = P.layers;
+  const first = evalLayer(Ls[0], x, y, z);
+  let e = first;
+  for (let i = 1; i < Ls.length; i++) e += evalLayer(Ls[i], x, y, z) * (Ls[i].mask ? first : 1);
+  return e;
+}
+const surfaceR = (P, e) => P.radius * (1 + Math.max(0, e));
+
+// ------------------------------------------------------------------ colour
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const invLerp = (a, b, v) => (a === b ? 0 : clamp01((v - a) / (b - a)));
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+// Unity Gradient: blend, or fixed (first key at or after t)
+function grad(G, t) {
+  const k = G.keys;
+  if (G.fixed) { for (const [kt, c] of k) if (t <= kt) return c; return k[k.length - 1][1]; }
+  if (t <= k[0][0]) return k[0][1];
+  for (let i = 0; i < k.length - 1; i++) if (t <= k[i+1][0]) return mix3(k[i][1], k[i+1][1], invLerp(k[i][0], k[i+1][0], t));
+  return k[k.length - 1][1];
+}
+// PlanetColorGenerator.BiomePercentFromPoint -> a fractional biome row
+function biomeRow(P, x, y, z) {
+  const B = P.biomes;
+  if (B.length === 1) return 0;
+  let hp = (y + 1) / 2;
+  if (P.biomeNoise) hp += (evalLayer(P.biomeNoise, x, y, z) - P.noiseOffset) * P.noiseStrength;
+  const br = P.blend / 2 + 0.001;
+  let idx = 0;
+  for (let i = 0; i < B.length; i++) {
+    const d = hp - B[i].start;
+    // 2019 code used Mathf.Lerp here (Lague: InverseLerp), which kept every point in the first biome.
+    const w = P.legacyLerp ? lerp(-br, br, clamp01(d)) : invLerp(-br, br, d);
+    idx *= 1 - w; idx += i * w;
+  }
+  return Math.min(B.length - 1, Math.max(0, idx));
+}
+function rowColor(P, b, e, mm) {
+  const B = P.biomes[b];
+  const c = e < 0 ? grad(P.ocean, invLerp(mm[0], 0, e)) : grad(B.grad, invLerp(0, mm[1], e));
+  return B.tintPct ? mix3(c, B.tint, B.tintPct) : c;
+}
+
+// ------------------------------------------------------------------ planets
+const L = (o) => Object.assign({ type: 'simple', strength: 1, baseRoughness: 1, roughness: 2, minValue: 0, numLayers: 1, persistence: 0.5, center: [0,0,0], weight: 0.8, mask: false }, o);
+const hex = (h) => [parseInt(h.slice(1,3),16)/255, parseInt(h.slice(3,5),16)/255, parseInt(h.slice(5,7),16)/255];
+const shape = (min, center, mtn = 2.38, ridge = 0.15, ridgeMin = 0.78) => [
+  L({ strength: 0.05, baseRoughness: 1.4, roughness: 2, minValue: min, numLayers: 4, center }),
+  L({ strength: mtn, baseRoughness: 2.9, roughness: 2.29, mask: true, center }),
+  L({ type: 'ridged', strength: ridge, minValue: ridgeMin, center }),
+];
+const PRESETS = [
+  { // The 2019 ShapeSettings / ColorSettings assets, as they rendered.
+    name: 'Original (2019)', radius: 10, layers: shape(1.05, [0,0,0]),
+    ocean: { keys: [[0.188, hex('#ba0003')], [0.372, hex('#007fd6')], [0.763, hex('#db00a5')]] },
+    biomes: [
+      { start: 0, grad: { fixed: true, keys: [[0.188, hex('#1fba00')], [0.372, hex('#d6d000')], [0.756, hex('#0039db')]] }, tint: hex('#00b0b2'), tintPct: 0 },
+      { start: 0.4, grad: { keys: [[0, [0,0,0]]] }, tint: hex('#4700d8'), tintPct: 1 },
+      { start: 0.49, grad: { keys: [[0, [0,0,0]]] }, tint: hex('#ee009c'), tintPct: 1 },
+    ],
+    biomeNoise: L({ strength: 0.09, baseRoughness: 1.67, roughness: 2.27, persistence: 1.13 }), noiseOffset: -0.06, noiseStrength: 0.16, blend: 0, legacyLerp: true,
+    slug: '#ffc2dc', cap: '#ffffff', atmo: '#8fb4ff',
+  },
+  {
+    name: 'Mossbank', radius: 10, layers: shape(0.98, [3.1, 0.7, -2.2]),
+    ocean: { keys: [[0, hex('#0b1f4d')], [0.75, hex('#1d5f8c')], [1, hex('#4fa3b0')]] },
+    biomes: [
+      { start: 0, grad: { keys: [[0, hex('#e6eef2')], [1, hex('#ffffff')]] } },
+      { start: 0.1, grad: { keys: [[0, hex('#e3d39a')], [0.08, hex('#79b04a')], [0.45, hex('#3d7a37')], [0.75, hex('#6e6a5e')], [0.9, hex('#f4f4f2')]] } },
+      { start: 0.9, grad: { keys: [[0, hex('#e6eef2')], [1, hex('#ffffff')]] } },
+    ],
+    biomeNoise: L({ strength: 1, baseRoughness: 2.2, numLayers: 3 }), noiseOffset: 0.9, noiseStrength: 0.12, blend: 0.08,
+    slug: '#f6c445', cap: '#d8433a', atmo: '#7fc4ff', landTarget: 0.42,
+  },
+  {
+    name: 'Rustdust', radius: 10, layers: shape(0.8, [-4.4, 2.0, 1.3], 1.6, 0.22, 0.5),
+    ocean: { keys: [[0, hex('#0f3b44')], [1, hex('#3bb2a1')]] },
+    biomes: [{ start: 0, grad: { keys: [[0, hex('#f0c98c')], [0.3, hex('#d9874d')], [0.65, hex('#a24f33')], [1, hex('#6b2f26')]] } }],
+    slug: '#7ee0c8', cap: '#8a5bd6', atmo: '#ffae73', landTarget: 0.72,
+  },
+  {
+    name: 'Frostling', radius: 10, layers: shape(0.96, [7.7, -3.1, 0.4], 2.8, 0.2),
+    ocean: { keys: [[0, hex('#081a3a')], [0.8, hex('#1a5fa0')], [1, hex('#6fd0ea')]] },
+    biomes: [{ start: 0, grad: { keys: [[0, hex('#cfe6f2')], [0.4, hex('#9fc3dd')], [0.75, hex('#e9f4fb')], [1, hex('#ffffff')]] } }],
+    slug: '#ff8a3d', cap: '#4fd1ff', atmo: '#bfe9ff', landTarget: 0.5,
+  },
+  {
+    name: 'Bubblegum', radius: 10, layers: shape(1.0, [-1.5, -6.2, 5.5], 1.8, 0.1),
+    ocean: { keys: [[0, hex('#2e9c96')], [1, hex('#a8f0dc')]] },
+    biomes: [{ start: 0, grad: { keys: [[0, hex('#ffe3b3')], [0.2, hex('#ffb0d0')], [0.6, hex('#c69cf0')], [1, hex('#8a6fd8')]] } }],
+    slug: '#fff07a', cap: '#2fc5b5', atmo: '#ffb6e1', landTarget: 0.48,
+  },
+];
+
+// Seeded random for the Randomize button
+function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hsl(h, s, l) {
+  h = ((h % 1) + 1) % 1;
+  const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+}
+const toHex = (c) => '#' + c.map(v => Math.round(clamp01(v) * 255).toString(16).padStart(2, '0')).join('');
+function randomPlanet(seed) {
+  const r = rng(seed), R = (a, b) => a + r() * (b - a);
+  const syl = ['ka','lo','mi','zu','ve','ra','nu','ti','sol','bri','or','qua','fen','yl','dor','pi'];
+  const name = (syl[r()*16|0] + syl[r()*16|0] + (r() < 0.5 ? syl[r()*16|0] : '')).replace(/^./, (c) => c.toUpperCase());
+  const h = r(), c = [R(-20, 20), R(-20, 20), R(-20, 20)];
+  const oh = h + [0.5, 0.33, -0.33, 0.12, 0.6][r()*5|0] + R(-0.06, 0.06);   // complementary, triadic or analogous seas
+  const ls = R(0.3, 0.8), dir = r() < 0.75 ? -1 : 1, l0 = dir < 0 ? R(0.62, 0.78) : R(0.3, 0.42), drift = R(-0.1, 0.1);
+  const land = [0, 0.3, 0.65, 1].map((t, i) => [t, hsl(h + i * drift, ls * R(0.8, 1.1), l0 + dir * i * R(0.08, 0.14))]);
+  if (r() < 0.4) land.push([1, hsl(h, 0.2, 0.93)]), land[3][0] = 0.85;
+  const P = {
+    name: name + ' ' + ['I','II','III','IV','V','VII','IX'][r()*7|0], radius: 10, seed,
+    layers: shape(R(0.88, 1.1), c, R(1.2, 3), R(0, 0.3)),
+    ocean: { keys: [[0, hsl(oh, R(0.4, 0.8), R(0.12, 0.25))], [0.8, hsl(oh, R(0.4, 0.8), R(0.32, 0.45))], [1, hsl(oh + 0.05, 0.6, R(0.55, 0.7))]] },
+    biomes: [{ start: 0, grad: { keys: land } }], landTarget: R(0.3, 0.65),
+    slug: toHex(hsl(h + 0.33, 0.85, 0.66)), cap: toHex(hsl(h + 0.66, 0.75, 0.55)), atmo: toHex(hsl(oh, 0.7, 0.75)),
+  };
+  if (r() < 0.45) { // polar caps
+    const cap = { start: 0, grad: { keys: [[0, hsl(oh, 0.25, 0.88)], [1, [1, 1, 1]]] } };
+    P.biomes = [cap, { start: 0.1, grad: { keys: land } }, { start: 0.9, grad: cap.grad }];
+    P.biomeNoise = L({ strength: 1, baseRoughness: 2.2, numLayers: 3, center: c }); P.noiseOffset = 0.9; P.noiseStrength = 0.12; P.blend = 0.08;
+  }
+  return P;
+}
+
+// ------------------------------------------------------------------ GL setup
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: true });
+if (!gl) { document.getElementById('nogl').hidden = false; throw new Error('no webgl2'); }
+
+const m4 = {
+  ident: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+    return o;
+  },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), m = new Float32Array(16); m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m; },
+  lookAt(e, c, up) {
+    let zx = e[0]-c[0], zy = e[1]-c[1], zz = e[2]-c[2]; let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+    let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx; l = Math.hypot(xx, xy, xz) || 1; xx /= l; xy /= l; xz /= l;
+    const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+    return new Float32Array([xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0, -(xx*e[0]+xy*e[1]+xz*e[2]), -(yx*e[0]+yy*e[1]+yz*e[2]), -(zx*e[0]+zy*e[1]+zz*e[2]), 1]);
+  },
+  // columns: x axis, y axis, z axis (already scaled), translation
+  basis: (X, Y, Z, p) => new Float32Array([X[0],X[1],X[2],0, Y[0],Y[1],Y[2],0, Z[0],Z[1],Z[2],0, p[0],p[1],p[2],1]),
+};
+const v3 = {
+  add: (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]], sub: (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]],
+  scale: (a, s) => [a[0]*s, a[1]*s, a[2]*s], dot: (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2],
+  cross: (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; },
+  len: (a) => Math.hypot(a[0], a[1], a[2]),
+};
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.bindAttribLocation(p, 0, 'aPos'); gl.bindAttribLocation(p, 1, 'aNor'); gl.bindAttribLocation(p, 2, 'aCol');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+  return { p, u };
+}
+const VS = `#version 300 es
+  in vec3 aPos; in vec3 aNor; in vec4 aCol;
+  uniform mat4 uVP, uM; out vec3 vN; out vec3 vW; out vec4 vC;
+  void main(){ vec4 w = uM*vec4(aPos,1.0); vW = w.xyz; vN = mat3(uM)*aNor; vC = aCol; gl_Position = uVP*w; }`;
+const lit = program(VS, `#version 300 es
+  precision highp float;
+  in vec3 vN; in vec3 vW; in vec4 vC;
+  uniform vec3 uLight, uEye, uRim; out vec4 o;
+  void main(){
+    vec3 n = normalize(vN), v = normalize(uEye - vW);
+    float d = max(dot(n, uLight), 0.0);
+    float s = pow(max(dot(n, normalize(uLight + v)), 0.0), 80.0) * vC.a;
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    vec3 c = vC.rgb * (0.30 + 0.85 * d) + vec3(s) * 0.85 + uRim * rim * 0.35;
+    o = vec4(c, 1.0);
+  }`);
+const atmo = program(VS, `#version 300 es
+  precision highp float;
+  in vec3 vN; in vec3 vW; in vec4 vC; uniform vec3 uEye, uRim, uLight; out vec4 o;
+  void main(){
+    vec3 n = normalize(vN), v = normalize(uEye - vW);
+    float f = dot(n, v); if (f < 0.0) discard;
+    float a = smoothstep(0.0, 0.5, f) * pow(1.0 - f, 2.0) * 1.1 * (0.5 + 0.5 * max(dot(n, uLight), 0.0));
+    o = vec4(uRim * a, a);
+  }`);
+const planetProg = program(VS, `#version 300 es
+  precision highp float;
+  in vec3 vN; in vec3 vW; in vec4 vC;   // vC.x: unscaled elevation, vC.y: biome row
+  uniform vec3 uLight, uEye, uRim; uniform vec2 uMinMax; uniform float uRows; uniform sampler2D uGrad; out vec4 o;
+  void main(){
+    float e = vC.x;
+    float u = e < 0.0 ? 0.5 * clamp((e - uMinMax.x) / (0.0 - uMinMax.x), 0.0, 1.0)
+                      : 0.5 + 0.5 * clamp(e / uMinMax.y, 0.0, 1.0);
+    vec3 base = texture(uGrad, vec2(clamp(u, 0.002, 0.998), (vC.y + 0.5) / uRows)).rgb;
+    float shine = e < 0.0 ? 0.45 : 0.04;
+    vec3 n = normalize(vN), v = normalize(uEye - vW);
+    float d = max(dot(n, uLight), 0.0);
+    float s = pow(max(dot(n, normalize(uLight + v)), 0.0), 80.0) * shine;
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    o = vec4(base * (0.30 + 0.85 * d) + vec3(s) * 0.85 + uRim * rim * 0.35, 1.0);
+  }`);
+const gradTex = gl.createTexture();
+function uploadGradients(P, mm) {   // PlanetColorGenerator.UpdateColors: ocean half | land half, one row per biome
+  const W = 256, H = P.biomes.length, data = new Uint8Array(W * H * 4);
+  for (let b = 0; b < H; b++) for (let x = 0; x < W; x++) {
+    const half = x < W / 2, t = half ? x / (W / 2 - 1) : (x - W / 2) / (W / 2 - 1);
+    const c = rowColor(P, b, half ? lerp(mm[0], 0, t) - 1e-9 : lerp(0, mm[1], t), mm);
+    data.set([c[0] * 255, c[1] * 255, c[2] * 255, 255], (b * W + x) * 4);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, gradTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+const trailProg = program(`#version 300 es
+  in vec3 aPos; in vec3 aNor; uniform mat4 uVP; out float vA;
+  void main(){ vA = aNor.x; gl_Position = uVP*vec4(aPos,1.0); }`, `#version 300 es
+  precision mediump float; in float vA; uniform vec3 uColor; out vec4 o;
+  void main(){ o = vec4(uColor, vA); }`);
+
+function upload(pos, nor, col, idx) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const bufs = [];
+  for (const [loc, data, n] of [[0, pos, 3], [1, nor, 3], [2, col, 4]]) {
+    if (!data) { gl.disableVertexAttribArray(loc); continue; }
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0); bufs.push(b);
+  }
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  const ia = pos.length / 3 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ia, gl.STATIC_DRAW); bufs.push(ib);
+  gl.bindVertexArray(null);
+  return { vao, count: ia.length, type: ia instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, bufs, hasCol: !!col };
+}
+function freeMesh(m) { if (!m) return; m.bufs.forEach(b => gl.deleteBuffer(b)); gl.deleteVertexArray(m.vao); }
+
+function sphereMesh(seg) {
+  const pos = [], idx = [];
+  for (let i = 0; i <= seg; i++) for (let j = 0; j <= seg * 2; j++) {
+    const th = i * Math.PI / seg, ph = j * Math.PI / seg;
+    pos.push(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph));
+  }
+  for (let i = 0; i < seg; i++) for (let j = 0; j < seg * 2; j++) { const a = i*(seg*2+1) + j, b = a + seg*2 + 1; idx.push(a, b, a+1, b, b+1, a+1); }
+  const p = new Float32Array(pos); return upload(p, p, null, idx);
+}
+function cylMesh(sides) { // unit radius, y from 0 to 1, open ends
+  const pos = [], nor = [], idx = [];
+  for (let i = 0; i <= sides; i++) { const a = i / sides * Math.PI * 2, x = Math.cos(a), z = Math.sin(a); pos.push(x, 0, z, x, 1, z); nor.push(x, 0, z, x, 0, z); }
+  for (let i = 0; i < sides; i++) { const a = i * 2; idx.push(a, a+1, a+2, a+1, a+3, a+2); }
+  return upload(new Float32Array(pos), new Float32Array(nor), null, idx);
+}
+
+// ------------------------------------------------------------------ planet mesh (PlanetTerrainFace)
+const RES = 128;
+function buildPlanet(P, res) {
+  const dirs = [[0,1,0],[0,-1,0],[-1,0,0],[1,0,0],[0,0,1],[0,0,-1]];
+  const NV = 6 * res * res, pos = new Float32Array(NV * 3), unit = new Float32Array(NV * 3), elev = new Float32Array(NV);
+  const idx = [];
+  let mn = Infinity, mx = -Infinity, landCount = 0;
+  dirs.forEach((up, f) => {
+    const ax = [up[1], up[2], up[0]], az = v3.cross(up, ax), base = f * res * res;
+    for (let y = 0; y < res; y++) for (let x = 0; x < res; x++) {
+      const i = base + x + y * res, px = x / (res - 1) * 2 - 1, py = y / (res - 1) * 2 - 1;
+      const u = v3.norm([up[0] + px*ax[0] + py*az[0], up[1] + px*ax[1] + py*az[1], up[2] + px*ax[2] + py*az[2]]);
+      const e = elevation(P, u[0], u[1], u[2]), r = surfaceR(P, e);
+      pos.set([u[0]*r, u[1]*r, u[2]*r], i*3); unit.set(u, i*3); elev[i] = e;
+      if (e < mn) mn = e; if (e > mx) mx = e; if (e > 0) landCount++;
+      if (x < res - 1 && y < res - 1) { const k = x + y * res + base; idx.push(k, k + res + 1, k + res, k, k + 1, k + res + 1); }
+    }
+  });
+  return { pos, unit, elev, idx, mm: [mn, mx], land: landCount / NV, res };
+}
+function planetNormals(g) {
+  const { pos, unit, idx, res } = g, nor = new Float32Array(pos.length);
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t]*3, b = idx[t+1]*3, c = idx[t+2]*3;
+    const ux = pos[b]-pos[a], uy = pos[b+1]-pos[a+1], uz = pos[b+2]-pos[a+2];
+    const vx = pos[c]-pos[a], vy = pos[c+1]-pos[a+1], vz = pos[c+2]-pos[a+2];
+    const nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+    for (const k of [a, b, c]) { nor[k] += nx; nor[k+1] += ny; nor[k+2] += nz; }
+  }
+  // Faces are separate meshes (as in Unity): merge normals along the shared edges so the seams don't show.
+  const edge = new Map(), N = pos.length / 3;
+  for (let i = 0; i < N; i++) {
+    const l = i % (res * res), x = l % res, y = (l / res) | 0;
+    if (x && y && x < res - 1 && y < res - 1) continue;
+    const key = Math.round(unit[i*3]*2e4) + ',' + Math.round(unit[i*3+1]*2e4) + ',' + Math.round(unit[i*3+2]*2e4);
+    (edge.get(key) || edge.set(key, []).get(key)).push(i);
+  }
+  for (const list of edge.values()) {
+    if (list.length < 2) continue;
+    let sx = 0, sy = 0, sz = 0;
+    for (const i of list) { sx += nor[i*3]; sy += nor[i*3+1]; sz += nor[i*3+2]; }
+    for (const i of list) { nor[i*3] = sx; nor[i*3+1] = sy; nor[i*3+2] = sz; }
+  }
+  for (let i = 0; i < N; i++) {
+    let x = nor[i*3], y = nor[i*3+1], z = nor[i*3+2]; const l = Math.hypot(x, y, z) || 1;
+    const s = (x*unit[i*3] + y*unit[i*3+1] + z*unit[i*3+2]) < 0 ? -1 : 1;
+    nor[i*3] = s*x/l; nor[i*3+1] = s*y/l; nor[i*3+2] = s*z/l;
+  }
+  return nor;
+}
+function planetAttribs(P, g) {   // per vertex: elevation and biome row (the 2019 mesh kept these in its UVs)
+  const { unit, elev } = g, N = elev.length, col = new Float32Array(N * 4);
+  for (let i = 0; i < N; i++) col.set([elev[i], biomeRow(P, unit[i*3], unit[i*3+1], unit[i*3+2]), 0, 0], i*4);
+  return col;
+}
+
+// ------------------------------------------------------------------ world state
+const MESH = { sphere: sphereMesh(16), cyl: cylMesh(10) };
+const world = { P: null, mesh: null, munched: 0, presetIndex: 0, seed: 0 };
+const slugs = [];
+const focusSlug = () => (camera.follow ? slugs[camera.focus] : null);
+const shrooms = [];
+const camera = { dir: v3.norm([0.25, 0.35, 1]), up: [0,1,0], target: [0,0,0], yaw: 0.25, pitch: 0.35, dist: 36, followDist: 14, follow: false, focus: 0, idle: 0 };
+const input = { left: false, right: false, hurry: false, lastSteer: -99, dragging: false };
+let time = 0;
+
+const elevAt = (u) => elevation(world.P, u[0], u[1], u[2]);
+const surfacePoint = (u, lift = 0) => { const r = surfaceR(world.P, elevAt(u)) + lift; return [u[0]*r, u[1]*r, u[2]*r]; };
+const tangentStep = (u, h, dist) => v3.norm(v3.add(u, v3.scale(h, dist / world.P.radius)));
+const rotAround = (h, u, a) => v3.norm(v3.add(v3.scale(h, Math.cos(a)), v3.scale(v3.cross(u, h), Math.sin(a))));
+const randomUnit = () => { const z = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, s = Math.sqrt(1 - z*z); return [s*Math.cos(a), z, s*Math.sin(a)]; };
+function landSpot(minE = 0.004) {
+  for (let i = 0; i < 400; i++) { const u = randomUnit(); if (elevAt(u) > minE && !steep(u, randomUnit())) return u; }
+  return null;
+}
+function blocked(u) { return elevAt(u) < 0.004; }
+function dryPath(a, b) {   // sample the great circle from a to b every half unit
+  const ang = Math.acos(Math.max(-1, Math.min(1, v3.dot(a, b)))), n = Math.ceil(ang * world.P.radius / 0.5);
+  for (let i = 1; i < n; i++) { const t = i / n; if (blocked(v3.norm(v3.add(v3.scale(a, 1 - t), v3.scale(b, t))))) return false; }
+  return true;
+}
+function steep(u, h) {
+  const dir = v3.norm(v3.sub(h, v3.scale(u, v3.dot(h, u))));
+  const a = surfaceR(world.P, elevAt(u)), b = surfaceR(world.P, elevAt(tangentStep(u, dir, 0.8)));
+  return b - a > 0.6;
+}
+
+function setPlanet(P) {
+  // keep at least a little land and a little sea for the slug
+  // Tune sea level (the continents' minValue) to the planet's share of land. The 2019 planet is left as it was.
+  if (P.landTarget) {
+    let lo = P.layers[0].minValue - 1.6, hi = P.layers[0].minValue + 1.6;
+    for (let i = 0; i < 11; i++) {
+      P.layers[0].minValue = (lo + hi) / 2;
+      if (buildPlanet(P, 26).land > P.landTarget) lo = P.layers[0].minValue; else hi = P.layers[0].minValue;
+    }
+  }
+  const t0 = performance.now();
+  const g = buildPlanet(P, RES);
+  const nor = planetNormals(g), col = planetAttribs(P, g);
+  uploadGradients(P, g.mm);
+  freeMesh(world.mesh);
+  world.mesh = upload(g.pos, nor, col, g.idx);
+  world.P = P; world.geo = { mm: g.mm, land: g.land, ms: Math.round(performance.now() - t0) };
+  P.slugC = hex(P.slug); P.capC = hex(P.cap); P.atmoC = hex(P.atmo);
+  // 3 to 5 slugs, the first on the side of the planet facing the camera
+  slugs.length = 0;
+  const count = 3 + Math.floor(Math.random() * 3);
+  const base = P.slugC, tints = [base, mix3(base, [1, 1, 1], 0.32), mix3(base, [0, 0, 0], 0.2), mix3(base, [1, 0.55, 0.7], 0.35), mix3(base, [0.55, 0.8, 1], 0.35)];
+  const sizes = [1, 0.85, 1.12, 0.72, 0.95];
+  const view = v3.norm(camera.dir);
+  for (let n = 0; n < count; n++) {
+    let u = null;
+    for (let i = 0; i < 160 && !u; i++) {   // somewhere with land all around, away from the others
+      // the first slug: search outward from the middle of the view
+      const c = n === 0 && i < 120 ? v3.norm(v3.add(view, v3.scale(randomUnit(), 0.15 + i * 0.006))) : landSpot(0.01);
+      if (!c) break;
+      if (elevAt(c) <= 0.01) continue;
+      if (slugs.some((o) => Math.acos(Math.min(1, v3.dot(o.u, c))) * P.radius < 3) && i < 140) continue;
+      const t = v3.norm(v3.cross(c, Math.abs(c[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+      let ok = true;
+      for (let a = 0; a < 8 && ok; a++) ok = !blocked(tangentStep(c, rotAround(t, c, a * Math.PI / 4), 2.5));
+      if (ok || (n === 0 && i >= 60) || i > 150) u = c;
+    }
+    u = u || [0, 1, 0];
+    const any = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    slugs.push({ u, h: rotAround(v3.norm(v3.cross(v3.cross(u, any), u)), u, Math.random() * 6.28), speed: 0, hist: [], travel: 0, trail: [],
+      eating: null, stuck: 0, anchor: null, skip: new Map(), color: tints[n], size: sizes[n], seed: n * 17.3 });
+  }
+  // lay each body out behind its head, so slugs start at full length
+  for (const sl of slugs) {
+    const back = v3.scale(sl.h, -1);
+    for (let k = 0; k <= SEG.length * SPACING * sl.size / HSTEP + 2; k++) sl.hist.push({ u: tangentStep(sl.u, back, k * HSTEP), h: sl.h.slice() });
+  }
+  camera.focus = 0;
+  // still no slug in view (a mostly-sea side)? turn the camera to face the first one
+  if (!camera.follow && v3.dot(slugs[0].u, view) < 0.6) {
+    const d = v3.norm(v3.add(slugs[0].u, [0, 0.25, 0]));
+    camera.pitch = Math.asin(Math.max(-0.99, Math.min(0.99, d[1]))); camera.yaw = Math.atan2(d[0], d[2]);
+    const cp = Math.cos(camera.pitch);
+    camera.dir = [Math.sin(camera.yaw) * cp, Math.sin(camera.pitch), Math.cos(camera.yaw) * cp];
+  }
+  shrooms.length = 0;
+  for (let i = 0; i < 26; i++) { const u = landSpot(0.006); if (u) shrooms.push({ u, grow: 1, gone: 0, size: 0.8 + Math.random() * 0.5 }); }
+  if (camera.follow) setFollow(true); else setFollow(false);
+  ui.pname.textContent = P.name;
+  ui.pidx.textContent = world.presetIndex >= 0 ? `${world.presetIndex + 1} / ${PRESETS.length}` : 'Random';
+}
+
+// ------------------------------------------------------------------ slug behaviour
+// body radius along the slug: a rounded head, the widest point a third of the way back, a long tapering tail
+const SEG = Array.from({ length: 24 }, (_, k) => { const t = k / 23; return 0.33 * Math.min(1, (t + 0.2) * 3) * Math.pow(Math.max(0, 1 - t * t), 0.65) + 0.012; });
+const SPACING = 0.11, HSTEP = 0.03;
+function angleTo(u, h, target) {
+  const d = v3.sub(target, v3.scale(u, v3.dot(target, u)));
+  if (v3.len(d) < 1e-6) return 0;
+  const dir = v3.norm(d);
+  return Math.atan2(v3.dot(v3.cross(h, dir), u), v3.dot(h, dir));
+}
+function updateSlug(slug, dt) {
+  const steering = slug === focusSlug() && time - input.lastSteer < 4;
+  let turn = 0, speed = steering ? (input.hurry ? 1.9 : 1.15) : 0.85;
+  if (slug.eating) {
+    speed = 0;
+    const m = slug.eating; m.grow -= dt / 1.4;
+    if (m.grow <= 0) { m.grow = 0; m.gone = 14 + Math.random() * 8; m.eater = null; slug.eating = null; world.munched++; ui.munch.textContent = `${world.munched} mushroom${world.munched === 1 ? '' : 's'} munched`; }
+  }
+  if (steering) {
+    // positive turns rotate toward up x forward, which is the slug's left in this right-handed space
+    turn = ((input.left ? 1 : 0) - (input.right ? 1 : 0)) * 1.9;
+  } else {
+    turn = simplex(time * 0.23, 3.7 + slug.seed, 9.1) * 1.1;
+    // the nearest mushroom within ~6 units that can be reached without crossing water
+    let best = null, bestD = 0.6;
+    for (const m of shrooms) {
+      if (m.grow < 1 || (slug.skip.get(m) || 0) > time) continue;
+      const d = Math.acos(Math.max(-1, Math.min(1, v3.dot(m.u, slug.u))));
+      if (d < bestD) {
+        if (dryPath(slug.u, m.u)) { bestD = d; best = m; } else slug.skip.set(m, time + 8);
+      }
+    }
+    if (best) turn += Math.max(-1.6, Math.min(1.6, angleTo(slug.u, slug.h, best.u) * 2.2));
+    // give the others room: veer away from a slug just ahead
+    for (const o of slugs) {
+      if (o === slug) continue;
+      const d = Math.acos(Math.min(1, v3.dot(o.u, slug.u))) * world.P.radius;
+      if (d > 2.4) continue;
+      const a = angleTo(slug.u, slug.h, o.u);
+      if (Math.abs(a) < 1.1) { turn += (a > 0 ? -1 : 1) * 1.6 * (1 - d / 2.4); if (d < 1.2) speed *= 0.5; }
+    }
+  }
+  // never crawl into another slug's head: wait and turn aside (the player's slug included)
+  for (const o of slugs) {
+    if (o === slug) continue;
+    const d = Math.acos(Math.min(1, v3.dot(o.u, slug.u))) * world.P.radius;
+    if (d < 0.85 * (slug.size + o.size) / 2 + 0.25 && Math.abs(angleTo(slug.u, slug.h, o.u)) < 1.3) {
+      speed = 0;
+      if (!steering) turn = angleTo(slug.u, slug.h, o.u) > 0 ? -2.2 : 2.2;
+    }
+  }
+  // Feelers: 2 = dry near and far, 1 = dry just ahead only, 0 = water right ahead.
+  const clearance = (h) => (blocked(tangentStep(slug.u, h, 0.35)) ? 0 : blocked(tangentStep(slug.u, h, 1.3)) ? 1 : 2);
+  const cur = clearance(slug.h);
+  if (cur < 2) {
+    if (!steering || (!input.left && !input.right)) {
+      let bestA = 0, bestC = cur;
+      for (const a of [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+        const c = clearance(rotAround(slug.h, slug.u, a));
+        if (c > bestC) { bestC = c; bestA = a; if (c === 2) break; }
+      }
+      turn = bestA ? Math.sign(bestA) * 3 : 3;
+    }
+    speed *= cur === 1 ? 0.35 : 0;
+    if (cur === 0) slug.stuck += dt;
+  } else {
+    slug.stuck = 0;
+    if (steep(slug.u, slug.h)) {   // a steep climb: slow down and lean toward the easier side
+      speed *= 0.6;
+      if (!steering) turn += steep(slug.u, rotAround(slug.h, slug.u, 0.6)) ? -0.9 : 0.9;
+    }
+  }
+  // not got anywhere for a while? set off in a new direction
+  if (!slug.anchor || time - slug.anchor.t > 6) {
+    if (slug.anchor && !slug.eating && Math.acos(Math.min(1, v3.dot(slug.anchor.u, slug.u))) * world.P.radius < 0.6) slug.stuck = 99;
+    slug.anchor = { u: slug.u.slice(), t: time };
+  }
+  if (slug.stuck > 3) { slug.stuck = 0; slug.h = rotAround(slug.h, slug.u, Math.PI * (0.6 + Math.random() * 0.8)); }
+
+  slug.h = rotAround(slug.h, slug.u, turn * dt);
+  slug.speed = lerp(slug.speed, speed, 1 - Math.exp(-dt * 3));
+  const step = slug.speed * dt;
+  if (step > 0) {
+    const next = tangentStep(slug.u, slug.h, step);
+    if (blocked(next)) slug.stuck += dt;
+    else {
+      slug.u = next;
+      slug.h = v3.norm(v3.sub(slug.h, v3.scale(slug.u, v3.dot(slug.h, slug.u))));
+      slug.travel += step;
+    }
+  }
+  // body history and the slime trail
+  const right = v3.scale(v3.cross(slug.u, slug.h), slug.size);
+  while (slug.hist.length === 0 || slug.travel >= HSTEP) {
+    if (slug.hist.length) slug.travel -= HSTEP;
+    slug.hist.unshift({ u: slug.u.slice(), h: slug.h.slice() });
+    if (slug.hist.length > SEG.length * SPACING * 1.15 / HSTEP + 4) slug.hist.pop();
+    const last = slug.trail[slug.trail.length - 1];
+    if (!last || Math.acos(Math.min(1, v3.dot(last.u, slug.u))) * world.P.radius > 0.14) {
+      slug.trail.push({ u: slug.u.slice(), r: right, born: time, joined: !!last && Math.acos(Math.min(1, v3.dot(last.u, slug.u))) * world.P.radius < 0.5 });
+      if (slug.trail.length > 700) slug.trail.shift();
+    }
+    if (slug.hist.length === 1) break;
+  }
+  // eat?
+  if (!slug.eating) {
+    const head = surfacePoint(slug.u);
+    for (const m of shrooms) {
+      if (m.grow < 1 || m.eater) continue;
+      if (v3.len(v3.sub(surfacePoint(m.u), head)) < 0.75 * slug.size) { slug.eating = m; m.eater = slug; break; }
+    }
+  }
+}
+function updateShrooms(dt) {
+  for (const m of shrooms) {
+    if (m.gone > 0) { m.gone -= dt; if (m.gone <= 0) { m.u = landSpot(0.006) || m.u; m.grow = 0.001; } }
+    else if (m.grow > 0 && m.grow < 1 && !m.eater) m.grow = Math.min(1, m.grow + dt / 2.5);
+  }
+}
+function updateSlugs(dt) { for (const s of slugs) updateSlug(s, dt); updateShrooms(dt); }
+
+// ------------------------------------------------------------------ rendering
+const stars = document.getElementById('stars');
+function drawStars() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), w = stars.clientWidth * dpr, h = stars.clientHeight * dpr;
+  stars.width = w; stars.height = h;
+  const c = stars.getContext('2d'), r = rng(7);
+  for (let i = 0; i < (w * h) / 2600; i++) {
+    const s = r() < 0.92 ? 0.6 : 1.3;
+    c.fillStyle = `rgba(${220 + r()*35},${220 + r()*35},255,${0.25 + r() * 0.6})`;
+    c.beginPath(); c.arc(r() * w, r() * h, s * dpr, 0, 7); c.fill();
+  }
+}
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; drawStars(); }
+}
+function drawMesh(prog, mesh, M, color, shine) {
+  gl.uniformMatrix4fv(prog.u.uM, false, M);
+  gl.bindVertexArray(mesh.vao);
+  if (!mesh.hasCol) gl.vertexAttrib4f(2, color[0], color[1], color[2], shine || 0);
+  gl.drawElements(gl.TRIANGLES, mesh.count, mesh.type, 0);
+}
+// A body part standing on the surface at unit direction u, facing h.
+function frame(u, h) { const up = u, fwd = v3.norm(v3.sub(h, v3.scale(u, v3.dot(h, u)))); return { up, fwd, right: v3.cross(up, fwd) }; }
+
+const trailBuf = gl.createBuffer(), trailNor = gl.createBuffer(), trailVao = gl.createVertexArray();
+gl.bindVertexArray(trailVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, trailBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, trailNor); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+const SIDES = 14;
+const slugMesh = (() => {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const bufs = [0, 1, 2].map((loc) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, loc === 2 ? 4 : 3, gl.FLOAT, false, 0, 0); return b; });
+  const n = SEG.length + 2, idx = [];
+  for (let k = 0; k < n - 1; k++) for (let j = 0; j < SIDES; j++) {
+    const a = k * (SIDES + 1) + j, b = a + SIDES + 1; idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, bufs, count: idx.length, n };
+})();
+function buildSlugMesh(rings, color) {
+  const n = rings.length, pos = new Float32Array(n * (SIDES + 1) * 3), nor = new Float32Array(pos.length), col = new Float32Array(n * (SIDES + 1) * 4);
+  const dark = mix3(color, [0, 0, 0], 0.1);
+  rings.forEach((g, k) => {
+    for (let j = 0; j <= SIDES; j++) {
+      const th = j / SIDES * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th);
+      const sy = sn < 0 ? sn * 0.3 : sn;           // flat foot underneath
+      const off = v3.add(v3.scale(g.f.right, c * g.r), v3.scale(g.f.up, sy * g.r * 0.72));
+      const nn = v3.norm(v3.add(v3.scale(g.f.right, c), v3.scale(g.f.up, sn < 0 ? sn * 2.4 : sn * 1.38)));
+      const i = k * (SIDES + 1) + j, p = v3.add(g.p, off);
+      pos.set(p, i * 3); nor.set(nn, i * 3);
+      const cc = g.mantle && sn > 0.2 ? dark : color;
+      col.set([cc[0], cc[1], cc[2], 1.0], i * 4);
+    }
+  });
+  for (const [b, d] of [[0, pos], [1, nor], [2, col]]) { gl.bindBuffer(gl.ARRAY_BUFFER, slugMesh.bufs[b]); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); }
+}
+
+function render() {
+  resize();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+
+  const aspect = canvas.width / canvas.height;
+  const eye = v3.add(camera.target, v3.scale(camera.dir, camera.follow ? camera.followDist : camera.dist * Math.max(1, 0.95 / aspect)));
+  const V = m4.lookAt(eye, camera.target, camera.up);
+  const VP = m4.mul(m4.persp(38 * Math.PI / 180, aspect, 0.5, 400), V);
+  const right = v3.norm(v3.cross(camera.up, camera.dir)), upOrtho = v3.cross(camera.dir, right);
+  const light = v3.norm(v3.add(v3.add(v3.scale(camera.dir, 0.7), v3.scale(upOrtho, 0.55)), v3.scale(right, -0.45)));
+  const P = world.P;
+
+  gl.useProgram(planetProg.p);
+  gl.uniformMatrix4fv(planetProg.u.uVP, false, VP);
+  gl.uniform3fv(planetProg.u.uLight, light); gl.uniform3fv(planetProg.u.uEye, eye); gl.uniform3fv(planetProg.u.uRim, P.atmoC);
+  gl.uniform2fv(planetProg.u.uMinMax, world.geo.mm); gl.uniform1f(planetProg.u.uRows, P.biomes.length);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gradTex); gl.uniform1i(planetProg.u.uGrad, 0);
+  drawMesh(planetProg, world.mesh, m4.ident());
+
+  gl.useProgram(lit.p);
+  gl.uniformMatrix4fv(lit.u.uVP, false, VP);
+  gl.uniform3fv(lit.u.uLight, light); gl.uniform3fv(lit.u.uEye, eye); gl.uniform3fv(lit.u.uRim, P.atmoC);
+
+  // mushrooms
+  for (const m of shrooms) {
+    if (m.grow <= 0) continue;
+    const s = m.size * (m.grow < 1 ? Math.sin(m.grow * Math.PI / 2) : 1), f = frame(m.u, [0.3, 0.9, 0.2]), base = surfacePoint(m.u, -0.05);
+    const stemH = 0.42 * s, stemR = 0.07 * s;
+    drawMesh(lit, MESH.cyl, m4.basis(v3.scale(f.right, stemR), v3.scale(f.up, stemH), v3.scale(f.fwd, stemR), base), [0.96, 0.93, 0.84], 0.1);
+    const top = v3.add(base, v3.scale(f.up, stemH));
+    drawMesh(lit, MESH.sphere, m4.basis(v3.scale(f.right, 0.26 * s), v3.scale(f.up, 0.15 * s), v3.scale(f.fwd, 0.26 * s), top), P.capC, 0.35);
+  }
+
+  // slug: one smooth body swept along its recent path, round on top and flat underneath
+  for (const slug of slugs) {
+  const moving = clamp01(slug.speed / 0.8), sz = slug.size;
+  const rings = [];
+  for (let k = 0; k < SEG.length; k++) {
+    const hi = Math.min(slug.hist.length - 1, Math.round(k * SPACING * sz / HSTEP));
+    const hst = slug.hist[hi] || { u: slug.u, h: slug.h };
+    const f = frame(hst.u, hst.h), r = SEG[k] * sz;
+    const ripple = Math.sin(time * 6 + slug.seed - k * 0.45) * 0.018 * sz * (0.2 + moving);
+    rings.push({ f, r, p: surfacePoint(hst.u, r * 0.5 + ripple), mantle: k >= 3 && k <= 9 });
+  }
+  const headF = rings[0].f, headP = rings[0].p;
+  // a rounded snout in front of the first ring
+  rings.unshift({ f: headF, r: rings[0].r * 0.72, p: v3.add(headP, v3.scale(headF.fwd, rings[0].r * 0.55)), mantle: false },
+                { f: headF, r: rings[0].r * 0.3, p: v3.add(headP, v3.scale(headF.fwd, rings[0].r * 0.9)), mantle: false });
+  rings.reverse();   // tail first, so the arrays run tail -> nose
+  buildSlugMesh(rings, slug.color);
+  gl.bindVertexArray(slugMesh.vao);
+  gl.uniformMatrix4fv(lit.u.uM, false, m4.ident());
+  gl.drawElements(gl.TRIANGLES, slugMesh.count, gl.UNSIGNED_SHORT, 0);
+
+  // eye stalks
+  for (const side of [-1, 1]) {
+    const wob = Math.sin(time * 2.6 + side + slug.seed) * 0.12;
+    const d = v3.norm(v3.add(v3.add(v3.scale(headF.up, 0.85), v3.scale(headF.fwd, 0.55 + wob)), v3.scale(headF.right, side * 0.32)));
+    const base = v3.add(v3.add(headP, v3.scale(headF.right, side * 0.07)), v3.add(v3.scale(headF.up, SEG[0] * sz * 0.45), v3.scale(headF.fwd, SEG[0] * sz * 0.55)));
+    const perp = v3.norm(v3.cross(d, headF.right)), perp2 = v3.cross(d, perp), len = 0.5 * sz, rr = 0.035 * sz;
+    drawMesh(lit, MESH.cyl, m4.basis(v3.scale(perp, rr), v3.scale(d, len), v3.scale(perp2, rr), base), mix3(slug.color, [0, 0, 0], 0.15), 0.6);
+    const tip = v3.add(base, v3.scale(d, len));
+    drawMesh(lit, MESH.sphere, m4.basis([0.075 * sz, 0, 0], [0, 0.075 * sz, 0], [0, 0, 0.075 * sz], tip), [0.12, 0.1, 0.14], 1.0);
+  }
+  }
+
+  // slime trail: one ribbon, fading over 30 s, glinting
+  const verts = [], alphas = [];
+  for (const slug of slugs) for (let i = 1; i < slug.trail.length; i++) {
+    const a = slug.trail[i - 1], b = slug.trail[i];
+    if (!b.joined) continue;
+    const fa = clamp01(1 - (time - a.born) / 30), fb = clamp01(1 - (time - b.born) / 30);
+    if (fb <= 0) continue;
+    const pa = surfacePoint(a.u, 0.03), pb = surfacePoint(b.u, 0.03), w = 0.11;
+    const A1 = v3.add(pa, v3.scale(a.r, w)), A2 = v3.sub(pa, v3.scale(a.r, w)), B1 = v3.add(pb, v3.scale(b.r, w)), B2 = v3.sub(pb, v3.scale(b.r, w));
+    const ga = 0.24 * fa * (0.7 + 0.3 * Math.sin(time * 1.7 + i * 0.6)), gb = 0.24 * fb * (0.7 + 0.3 * Math.sin(time * 1.7 + (i + 1) * 0.6));
+    verts.push(...A1, ...A2, ...B1, ...A2, ...B2, ...B1);
+    alphas.push(ga,0,0, ga,0,0, gb,0,0, ga,0,0, gb,0,0, gb,0,0);
+  }
+  gl.enable(gl.BLEND);
+  gl.depthMask(false);
+  if (verts.length) {
+    gl.useProgram(trailProg.p);
+    gl.uniformMatrix4fv(trailProg.u.uVP, false, VP);
+    gl.uniform3fv(trailProg.u.uColor, [0.86, 0.95, 1.0]);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -4);
+    gl.bindVertexArray(trailVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, trailBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, trailNor); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(alphas), gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, verts.length / 3);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
+  // atmosphere
+  gl.useProgram(atmo.p);
+  gl.uniformMatrix4fv(atmo.u.uVP, false, VP);
+  gl.uniform3fv(atmo.u.uEye, eye); gl.uniform3fv(atmo.u.uRim, P.atmoC); gl.uniform3fv(atmo.u.uLight, light);
+  gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE);
+  gl.uniformMatrix4fv(atmo.u.uM, false, m4.basis([12.6,0,0], [0,12.6,0], [0,0,12.6], [0,0,0]));
+  gl.bindVertexArray(MESH.sphere.vao);
+  gl.drawElements(gl.TRIANGLES, MESH.sphere.count, MESH.sphere.type, 0);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+}
+
+// ------------------------------------------------------------------ camera
+function updateCamera(dt) {
+  camera.idle += dt;
+  let targetDir, targetUp;
+  let targetAt = [0, 0, 0];
+  const slug = focusSlug();
+  if (slug) {   // hover behind and above the slug, looking at it
+    targetDir = v3.norm(v3.sub(slug.u, v3.scale(slug.h, 0.55)));
+    targetUp = slug.h;
+    targetAt = surfacePoint(slug.u, 0.3);
+  } else {
+    if (!input.dragging && camera.idle > 2.5) camera.yaw += dt * 0.06;
+    const cp = Math.cos(camera.pitch);
+    targetDir = [Math.sin(camera.yaw) * cp, Math.sin(camera.pitch), Math.cos(camera.yaw) * cp];
+    targetUp = [0, 1, 0];
+  }
+  const k = camera.follow ? 1 - Math.exp(-dt * 2.2) : (input.dragging ? 1 : 1 - Math.exp(-dt * 8));
+  camera.dir = v3.norm(v3.add(v3.scale(camera.dir, 1 - k), v3.scale(targetDir, k)));
+  const kt = 1 - Math.exp(-dt * 3);
+  camera.target = v3.add(v3.scale(camera.target, 1 - kt), v3.scale(targetAt, kt));
+  const ku = 1 - Math.exp(-dt * 2.5);
+  let up = v3.norm(v3.add(v3.scale(camera.up, 1 - ku), v3.scale(targetUp, ku)));
+  if (Math.abs(v3.dot(up, camera.dir)) > 0.98) up = Math.abs(camera.dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  camera.up = up;
+}
+// on: follow the slug nearest the middle of the view (or slug index `which`); off: back to orbiting
+function setFollow(on, which) {
+  if (camera.follow && !on) { // hand the current view to the orbit controls
+    camera.pitch = Math.asin(Math.max(-0.99, Math.min(0.99, camera.dir[1])));
+    camera.yaw = Math.atan2(camera.dir[0], camera.dir[2]);
+  }
+  if (on) {
+    if (which === undefined) {
+      let best = -2;
+      slugs.forEach((sl, i) => { const d = v3.dot(sl.u, camera.dir); if (d > best) { best = d; which = i; } });
+    }
+    camera.focus = which;
+  }
+  camera.follow = on;
+  ui.follow.setAttribute('aria-pressed', String(on));
+  ui.follow.textContent = on ? `Slug ${camera.focus + 1} of ${slugs.length} ›` : 'Follow a slug';
+  ui.follow.setAttribute('aria-label', on ? `Following slug ${camera.focus + 1} of ${slugs.length}. Next slug` : 'Follow a slug');
+}
+
+// ------------------------------------------------------------------ UI & input
+const ui = {
+  pname: document.getElementById('pname'), pidx: document.getElementById('pidx'), munch: document.getElementById('munch'),
+  follow: document.getElementById('follow'), hint: document.getElementById('hint'),
+};
+const choosePreset = (i) => { world.presetIndex = (i + PRESETS.length) % PRESETS.length; setPlanet(structuredClone(PRESETS[world.presetIndex])); };
+document.getElementById('prev').onclick = () => choosePreset(world.presetIndex < 0 ? 0 : world.presetIndex - 1);
+document.getElementById('next').onclick = () => choosePreset(world.presetIndex < 0 ? 0 : world.presetIndex + 1);
+document.getElementById('rand').onclick = () => { world.presetIndex = -1; world.seed = (Math.random() * 1e9) | 0; setPlanet(randomPlanet(world.seed)); };
+ui.follow.onclick = () => { if (!camera.follow) setFollow(true); else if (camera.focus < slugs.length - 1) setFollow(true, camera.focus + 1); else setFollow(false); };
+
+const KEYS = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'hurry', ArrowUp: 'hurry' };
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && window.parent !== window) {   // in keithbsmith.com's screening room
+    try { window.parent.postMessage('museum:close', location.origin); } catch (err) { /* sandboxed */ }
+    return;
+  }
+  const k = KEYS[e.code]; if (!k) return;
+  if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return;
+  e.preventDefault(); input[k] = true; input.lastSteer = time;
+  if (k !== 'hurry' && !camera.follow) setFollow(true);
+  ui.hint.style.opacity = 0;
+});
+addEventListener('keyup', (e) => { const k = KEYS[e.code]; if (k) { input[k] = false; input.lastSteer = time; } });
+addEventListener('blur', () => { input.left = input.right = input.hurry = false; });
+for (const [id, k] of [['sl', 'left'], ['sr', 'right']]) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); input[k] = true; input.lastSteer = time; if (!camera.follow) setFollow(true); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => { input[k] = false; input.lastSteer = time; });
+}
+// drag to spin, wheel / pinch to zoom
+const pts = new Map(); let pinch = 0;
+canvas.addEventListener('pointerdown', (e) => { canvas.focus(); canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); input.dragging = true; canvas.classList.add('drag'); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!pts.has(e.pointerId)) return;
+  const [px, py] = pts.get(e.pointerId), dx = e.clientX - px, dy = e.clientY - py;
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  camera.idle = 0;
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) zoom(pinch / d);
+    pinch = d; return;
+  }
+  if (Math.abs(dx) + Math.abs(dy) > 1 && camera.follow) setFollow(false);
+  camera.yaw -= dx * 0.006;
+  camera.pitch = Math.max(-1.35, Math.min(1.35, camera.pitch + dy * 0.006));
+  ui.hint.style.opacity = 0;
+});
+const endPtr = (e) => { pts.delete(e.pointerId); pinch = 0; if (!pts.size) { input.dragging = false; canvas.classList.remove('drag'); } };
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+function zoom(f) {
+  if (camera.follow) camera.followDist = Math.max(5, Math.min(40, camera.followDist * f));
+  else camera.dist = Math.max(20, Math.min(80, camera.dist * f));
+  camera.idle = 0;
+}
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.001)); }, { passive: false });
+
+// ------------------------------------------------------------------ loop
+choosePreset(0);
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!world.paused) { time += dt; updateSlugs(dt); updateCamera(dt); }
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.__tp = { world, slugs, get slug() { return slugs[0]; }, shrooms, camera, input, choosePreset, randomPlanet, setPlanet, updateSlug, setFollow, PRESETS, elevAt,
+  tick(dt) { time += dt; updateSlugs(dt); }, get time() { return time; } };
+}
+</script>
+</body>
+</html>
