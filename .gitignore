@@ -11,3 +11,6 @@ npm-debug.log*
 test-results/
 playwright-report/
 playwright/.cache/
+
+# screenshots and files Claude saves while working
+Claude outputs/

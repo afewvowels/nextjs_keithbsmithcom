@@ -1,2 +1,81 @@
-# nextjs_keithbsmithcom
-My portfolio / homepage
+# keithbsmith.com
+
+A small museum of things I've made, at **[keithbsmith.com](https://keithbsmith.com)**.
+
+The site is a line drawing of a gallery you can stand inside. Move the mouse and the room shifts around you. Click a frame or a plinth and the camera walks up to the work while its label slides in beside it. Some works are playable right in the room. The Map button (or the doorway) takes you to the other galleries. On a phone, each gallery becomes a simple scrolling page.
+
+**Now showing in Gallery 01, Games & Mods:**
+- **WePlay**: 40+ Factorio mods, with ten favourites on display
+- **Tiny Planets**: a procedural planet generator from CS school (2019), finished as a terrarium of wandering slugs
+- **Assignment 04**: a top-down arena game from CS school, rebuilt from Unity for the browser
+- **Beam Library**: the beam effects behind the WePlay weapons, running live
+
+Galleries 02–04 (3D & Animation, Web Projects, Design) are being installed.
+
+## Built with
+
+- [Next.js](https://nextjs.org) (App Router) and TypeScript, hosted on [Vercel](https://vercel.com)
+- The room is plain CSS 3D, with no 3D library: walls, plinths, track lights, parallax and camera moves come from `lib/room.ts`
+- The playable works are self-contained WebGL pages with no dependencies
+- Set in [TeX Gyre Heros](https://www.gust.org.pl/projects/e-foundry/tex-gyre/heros), an open-source Helvetica
+
+## Running it locally
+
+Needs [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+npm install
+npx playwright install chromium   # first time only, for the tests
+npm run dev                        # http://localhost:3000
+```
+
+## How it's put together
+
+| Path | What it is |
+| --- | --- |
+| `lib/museum.ts` | **The collection**: galleries, their slots, and the works hung in them |
+| `lib/art.ts` | The line-art plates (small SVG drawings) on the walls |
+| `lib/room.ts` | The 3D room: walls, frames, plinths, lights, camera moves, parallax |
+| `components/Museum.tsx` | Mounts the room and adds the header, label panel, map and screening room |
+| `components/Placard.tsx` | The flat phone view of a gallery (also what search engines read) |
+| `app/not-found.tsx` | The 404: an empty plinth with the error standing on it |
+| `public/games/` | Playable works, each one self-contained `index.html` |
+| `games-src/` | Sources and build scripts for the playable works |
+| `tests/` | Playwright tests |
+
+## Adding to the collection
+
+Everything is in `lib/museum.ts`:
+
+1. **Add a work** to `WORKS`: title, catalogue line, medium, label paragraphs, a short `tag` for the wall label, and an `art` plate from `lib/art.ts` (or draw a new one there, on a 100 × 100 SVG canvas).
+2. **Hang it** by putting its id in a gallery's `works` array. Each gallery has 6 wall slots, walking the room clockwise: left near, left far, back left, back right, right far, right near. `null` is a reserved spot.
+3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8).
+4. **Playable works:** add `play: { src, title, needs }` and put the game in `public/games/<id>/`. Its panel gets a ▶ Play button that opens the screening room. A game can post `"museum:close"` to its parent window to close it on Escape.
+5. **Catalogue works** (like WePlay) add `catalogueList` to list a whole body of work in a wider panel.
+6. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 300 canvas).
+
+A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work. The first gallery is also the home page.
+
+## Tests
+
+```bash
+npm test
+```
+
+This runs `next build` and then the Playwright tests in `tests/`. It always ends with one line, `RESULT: PASSED` or `RESULT: FAILED (build|e2e)`, so it can be used as a pipeline check.
+
+- `SKIP_BUILD=1 npm test` reuses an existing build.
+- `BASE_URL=https://<preview>.vercel.app npm test` tests a Vercel preview deploy instead.
+
+## Deploying
+
+Every push to `main` deploys to production on Vercel, and other branches get preview links. alienherald.earth redirects here.
+
+## License
+
+The code is released into the public domain under the [Unlicense](LICENSE).
+
+These parts carry their own licenses:
+- **TeX Gyre Heros** (`app/fonts/`): [GUST Font License](http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt). The files here are trimmed to Latin characters and renamed `…-latin.woff`, as that license asks for modified versions.
+- **Bowlby One SC**, the title font in Assignment 04: SIL Open Font License.
+- Tiny Planets follows Sebastian Lague's *Procedural Planets* tutorial series.
