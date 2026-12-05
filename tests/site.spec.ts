@@ -103,6 +103,20 @@ test("the Chameleon's Unity build is served as a static page", async ({ page }) 
   await expect(page.getByRole("button", { name: "Randomize" })).toBeAttached();
 });
 
+test("Cube Guy plays in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#cube-guy");
+  await expect(panel(page).getByRole("heading", { name: "Cube Guy", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const arena = page.frameLocator(".theatre iframe");
+  await expect(arena.locator("canvas#gl")).toBeAttached();
+  await expect(arena.getByRole("button", { name: "New game" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("the game is served as a static page for phones", async ({ page }) => {
   const res = await page.goto("/games/assignment-04/index.html");
   expect(res?.status()).toBe(200);

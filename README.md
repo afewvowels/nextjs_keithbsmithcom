@@ -12,6 +12,7 @@ The site is a line drawing of a gallery you can stand inside. Move the mouse and
 
 **Now showing in Gallery 04, AI Playground:**
 - **Chameleon**: a small neural network, trained with Unity ML-Agents, that matches its colour to a swatch. `games-src/chameleon/build.py` bakes the trained `.onnx` and the mesh (`.glb`) from `unity_ml-agents_exhibits` into one page
+- **Cube Guy**: a trained agent that pushes a ball into a goal, after a 2019 warehouse experiment. `games-src/cubeguy/build.py` bakes the trained `.onnx` and his face texture into one page; the physics is `CubeGuyWorld.cs`, copied into the page line for line
 
 Galleries 02 and 03 (3D & Animation, Web Projects) are being installed.
 

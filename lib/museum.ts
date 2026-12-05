@@ -258,6 +258,25 @@ export const WORKS: Record<string, Work> = {
       needs: "Randomize picks a new colour, Scramble mixes up its body, or pick a colour yourself. Drag to turn. Every 500 decisions it starts over with a new colour.",
     },
   },
+  "cube-guy": {
+    id: "cube-guy",
+    title: "Cube Guy",
+    catalogue: "unity_ml-agents_exhibits · after unity_00_07_ml-agents_warehouse (2019)",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
+    art: "cubeguy",
+    tag: "Trained agent, WebGL",
+    label: [
+      "A green cube with a face, a red ball and an orange goal, each dropped somewhere on a four-by-four grid. Cube Guy drives, turns and slides sideways until he is behind the ball, then steers it home. In testing he scored in 400 games out of 400, usually in about two and a half seconds.",
+      "He first learned this in 2019, in a warehouse built for a CS-school project: nine raycasts for eyes, a small reward for every bump, and Unity's physics. This Cube Guy knows exactly where everything is, is paid for moving the ball toward the goal, and plays by a small hand-written physics, so the same rules run here in the browser. Learning to strafe is what made him good.",
+      "Here the network runs in plain JavaScript, with its weights copied unchanged out of the trained model: 14 numbers in, two layers of 128, and three small choices out, ten times a second.",
+    ],
+    links: [{ label: "The 2019 original, learning at 20× speed (YouTube)", href: "https://www.youtube.com/watch?v=DWS-o6cuJOk" }],
+    play: {
+      src: "/games/cubeguy/index.html",
+      title: "Cube Guy",
+      needs: "Click the floor to drop the ball somewhere new. Drag to turn the arena; Orbit stops the slow spin.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -293,7 +312,7 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: [null, null, "chameleon", null, null, null],
+    works: [null, null, "chameleon", "cube-guy", null, null],
     plinths: [2],
     plan: { x: 310, y: 160, w: 270, h: 120 },
   },

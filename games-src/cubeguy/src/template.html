@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube Guy</title>
+<style>
+  /* Cube Guy: a trained agent playing ball on a gallery wall. Same camera as Assignment 04. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #6d6a64; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--wall); color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { outline: none; touch-action: none; cursor: crosshair; }
+  #gl.drag { cursor: grabbing; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--soft); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; }
+  @media (max-width: 600px) {
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+  }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="Cube Guy, a green cube with a face, pushing a ball into an orange goal in a walled arena"></canvas>
+<div class="ui top"><div><b>Cube Guy</b><span id="status" aria-live="polite"></span></div><div id="score">0 goals</div></div>
+<p class="ui hint" id="hint">Click the floor to drop the ball somewhere new. Drag to turn the arena.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <button id="reset">New game</button>
+  <button id="spin" aria-pressed="true">Orbit</button>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+
+<script>
+"use strict";
+const META = %%META%%;
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+
+/* ---------------- The brain ----------------
+   The policy trained with Unity ML-Agents (PPO): 14 observations -> 128 -> 128, swish ->
+   three 3-way choices (move: none / forward / back, turn: none / left / right,
+   strafe: none / left / right). Weights copied unchanged from the trained .onnx. */
+const BR = new Float32Array(bytes("%%BRAIN%%").buffer);
+const { obs: O, hidden: H, branches: B, size: S } = META.brain || META;
+let off = 0;
+const take = (n) => { const a = BR.subarray(off, off + n); off += n; return a; };
+const W0 = take(H * O), B0 = take(H), W2 = take(H * H), B2 = take(H), BW = take(B * S * H), BB = take(B * S);
+const h1 = new Float32Array(H), h2 = new Float32Array(H), logits = new Float32Array(S);
+const swish = (x) => x / (1 + Math.exp(-x));
+function decide(obs, actions) {
+  for (let i = 0; i < H; i++) { let s = B0[i]; const r = i * O; for (let j = 0; j < O; j++) s += W0[r + j] * obs[j]; h1[i] = swish(s); }
+  for (let i = 0; i < H; i++) { let s = B2[i]; const r = i * H; for (let j = 0; j < H; j++) s += W2[r + j] * h1[j]; h2[i] = swish(s); }
+  for (let k = 0; k < B; k++) {
+    let max = -Infinity;
+    for (let a = 0; a < S; a++) {
+      let s = BB[k * S + a]; const r = (k * S + a) * H;
+      for (let j = 0; j < H; j++) s += BW[r + j] * h2[j];
+      logits[a] = s; if (s > max) max = s;
+    }
+    let sum = 0;
+    for (let a = 0; a < S; a++) { logits[a] = Math.exp(logits[a] - max); sum += logits[a]; }
+    let u = Math.random() * sum, pick = S - 1;
+    for (let a = 0; a < S; a++) { u -= logits[a]; if (u <= 0) { pick = a; break; } }
+    actions[k] = pick;
+  }
+}
+
+/* ---------------- The world: CubeGuyWorld.cs, line for line ----------------
+   Unity coordinates: x right, z forward, y up. Cube Guy and the ball are circles on the floor. */
+const W = {
+  Dt: 0.02, ArenaHalf: 5, Bevel: 1.2, AgentRadius: 0.5, BallRadius: 0.35, GoalRadius: 1.5,
+  Accel: 20, BackAccel: 10, StrafeAccel: 14, TurnRate: 3.5, AgentDrag: 3, BallDrag: 0.8,
+  AgentMass: 4, BallMass: 1, Restitution: 0.5, WallBounce: 0.6, MaxSpeed: 7,
+};
+const IS2 = 0.70710678, BEVEL_LINE = (2 * W.ArenaHalf - W.Bevel) * IS2;
+const DECISION_PERIOD = 5, MAX_STEP = 1000;
+const world = { ap: [0, 0], av: [0, 0], h: 0, bp: [0, 0], bv: [0, 0], g: [0, 0], scored: false };
+
+function corner(p, v, radius, bounce) {
+  const nx = p[0] >= 0 ? IS2 : -IS2, nz = p[1] >= 0 ? IS2 : -IS2;
+  const past = p[0] * nx + p[1] * nz - BEVEL_LINE + radius;
+  if (past > 0) {
+    p[0] -= nx * past; p[1] -= nz * past;
+    const into = v[0] * nx + v[1] * nz;
+    if (into > 0) { v[0] -= nx * into * (1 + bounce); v[1] -= nz * into * (1 + bounce); }
+  }
+}
+
+function worldStep(move, turn, strafe) {
+  const s = world;
+  if (turn === 1) s.h -= W.TurnRate * W.Dt; else if (turn === 2) s.h += W.TurnRate * W.Dt;
+  if (s.h > Math.PI) s.h -= 2 * Math.PI; else if (s.h < -Math.PI) s.h += 2 * Math.PI;
+  const fx = Math.sin(s.h), fz = Math.cos(s.h), rx = Math.cos(s.h), rz = -Math.sin(s.h);
+  const thrust = move === 1 ? W.Accel : move === 2 ? -W.BackAccel : 0;
+  s.av[0] += fx * thrust * W.Dt; s.av[1] += fz * thrust * W.Dt;
+  const slide = strafe === 1 ? -W.StrafeAccel : strafe === 2 ? W.StrafeAccel : 0;
+  s.av[0] += rx * slide * W.Dt; s.av[1] += rz * slide * W.Dt;
+  let k = Math.exp(-W.AgentDrag * W.Dt); s.av[0] *= k; s.av[1] *= k;
+  k = Math.exp(-W.BallDrag * W.Dt); s.bv[0] *= k; s.bv[1] *= k;
+  s.ap[0] += s.av[0] * W.Dt; s.ap[1] += s.av[1] * W.Dt;
+  s.bp[0] += s.bv[0] * W.Dt; s.bp[1] += s.bv[1] * W.Dt;
+
+  const dx = s.bp[0] - s.ap[0], dz = s.bp[1] - s.ap[1], dist = Math.hypot(dx, dz), minD = W.AgentRadius + W.BallRadius;
+  if (dist < minD && dist > 1e-5) {
+    const nx = dx / dist, nz = dz / dist, overlap = minD - dist, total = W.AgentMass + W.BallMass;
+    s.ap[0] -= nx * overlap * W.BallMass / total; s.ap[1] -= nz * overlap * W.BallMass / total;
+    s.bp[0] += nx * overlap * W.AgentMass / total; s.bp[1] += nz * overlap * W.AgentMass / total;
+    const closing = (s.bv[0] - s.av[0]) * nx + (s.bv[1] - s.av[1]) * nz;
+    if (closing < 0) {
+      const j = -(1 + W.Restitution) * closing / (1 / W.AgentMass + 1 / W.BallMass);
+      s.av[0] -= nx * j / W.AgentMass; s.av[1] -= nz * j / W.AgentMass;
+      s.bv[0] += nx * j / W.BallMass; s.bv[1] += nz * j / W.BallMass;
+    }
+  }
+  const a = W.ArenaHalf - W.AgentRadius;
+  for (let i = 0; i < 2; i++) {
+    if (s.ap[i] < -a) { s.ap[i] = -a; if (s.av[i] < 0) s.av[i] = 0; }
+    if (s.ap[i] > a) { s.ap[i] = a; if (s.av[i] > 0) s.av[i] = 0; }
+  }
+  const b = W.ArenaHalf - W.BallRadius;
+  for (let i = 0; i < 2; i++) {
+    if (s.bp[i] < -b) { s.bp[i] = -b; if (s.bv[i] < 0) s.bv[i] = -s.bv[i] * W.WallBounce; }
+    if (s.bp[i] > b) { s.bp[i] = b; if (s.bv[i] > 0) s.bv[i] = -s.bv[i] * W.WallBounce; }
+  }
+  corner(s.ap, s.av, W.AgentRadius, 0);
+  corner(s.bp, s.bv, W.BallRadius, W.WallBounce);
+  if ((s.bp[0] - s.g[0]) ** 2 + (s.bp[1] - s.g[1]) ** 2 < W.GoalRadius ** 2) s.scored = true;
+}
+
+const obs = new Float32Array(14);
+function observe() {
+  const s = world, fx = Math.sin(s.h), fz = Math.cos(s.h), rx = Math.cos(s.h), rz = -Math.sin(s.h);
+  const loc = (x, z, i, scale) => { obs[i] = (x * rx + z * rz) / scale; obs[i + 1] = (x * fx + z * fz) / scale; };
+  const span = W.ArenaHalf * 2;
+  loc(s.bp[0] - s.ap[0], s.bp[1] - s.ap[1], 0, span);
+  loc(s.g[0] - s.ap[0], s.g[1] - s.ap[1], 2, span);
+  loc(s.g[0] - s.bp[0], s.g[1] - s.bp[1], 4, span);
+  loc(s.av[0], s.av[1], 6, W.MaxSpeed);
+  loc(s.bv[0], s.bv[1], 8, W.MaxSpeed);
+  obs[10] = s.ap[0] / W.ArenaHalf; obs[11] = s.ap[1] / W.ArenaHalf;
+  obs[12] = Math.sin(s.h); obs[13] = Math.cos(s.h);
+}
+
+/* ---------------- Games ---------------- */
+const GRID = [-3.75, -1.25, 1.25, 3.75];
+const spot = () => [GRID[(Math.random() * 4) | 0], GRID[(Math.random() * 4) | 0]];
+const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+const actions = new Int32Array(3);
+let steps = 0, goals = 0, pause = 0, flash = 0;
+const ballSpin = [0, 0, 0, 1];   // quaternion x y z w (Unity)
+
+function newGame() {
+  const ball = spot(); let agent, goal;
+  do agent = spot(); while (same(agent, ball));
+  do goal = spot(); while (same(goal, ball) || same(goal, agent));
+  world.ap = agent; world.av = [0, 0]; world.h = (Math.random() * 2 - 1) * Math.PI;
+  world.bp = ball; world.bv = [0, 0]; world.g = goal; world.scored = false;
+  steps = 0; actions.fill(0); setStatus("Kick-off");
+}
+
+const $ = (id) => document.getElementById(id);
+let lastStatus = "";
+function setStatus(s) { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } }
+
+function qmul(a, b) {
+  return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+
+function tick() {
+  if (pause > 0) { pause -= W.Dt; if (pause <= 0) newGame(); return; }
+  if (steps % DECISION_PERIOD === 0) { observe(); decide(obs, actions); }
+  const bx = world.bp[0], bz = world.bp[1];
+  worldStep(actions[0], actions[1], actions[2]);
+  steps++;
+  // roll the ball by the distance it moved
+  const mx = world.bp[0] - bx, mz = world.bp[1] - bz, d = Math.hypot(mx, mz);
+  if (d > 1e-5) {
+    const ax = mz / d, az = -mx / d, ang = d / W.BallRadius, s = Math.sin(ang / 2);
+    const q = qmul([ax * s, 0, az * s, Math.cos(ang / 2)], ballSpin);
+    const n = Math.hypot(...q); for (let i = 0; i < 4; i++) ballSpin[i] = q[i] / n;
+  }
+  if (world.scored) {
+    goals++; flash = 1; pause = 1.2;
+    setStatus(`Goal in ${(steps * W.Dt).toFixed(1)} s`);
+    $("score").textContent = goals === 1 ? "1 goal" : `${goals} goals`;
+  } else if (steps >= MAX_STEP) {
+    setStatus("Out of time"); pause = 0.8;
+  } else if (steps === 25) setStatus("Playing…");
+}
+
+/* ---------------- Rendering (Unity space, mirrored into GL at the end) ---------------- */
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) { $("nogl").hidden = false; throw new Error("WebGL 2 unavailable"); }
+
+const VS = `#version 300 es
+in vec3 aP; in vec3 aN; in vec2 aUV;
+uniform mat4 uVP, uM;
+out vec3 vW, vN, vL; out vec2 vUV;
+void main() {
+  vec4 w = uM * vec4(aP, 1.0); vW = w.xyz; vL = aP; vUV = aUV;
+  vN = normalize(mat3(uM) * aN);
+  gl_Position = uVP * w;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vW, vN, vL; in vec2 vUV;
+uniform int uMode; uniform vec3 uCol, uCol2; uniform sampler2D uTex; uniform float uAlpha;
+uniform vec4 uST;   // Unity material tiling (xy) and offset (zw)
+out vec4 o;
+float checker(vec2 p) { vec2 c = floor(p); return mod(c.x + c.y, 2.0); }
+void main() {
+  vec3 c = uCol;
+  if (uMode == 1) c = texture(uTex, vUV * uST.xy + uST.zw).rgb;                 // Cube Guy's face, as his Unity material
+  else if (uMode == 2) c = mix(uCol, uCol2, checker(vW.xz / (10.0 / 14.0)));    // floor: 14 tiles across
+  else if (uMode == 6) c = mix(uCol, uCol2, checker(vec2(vW.x + vW.z, vW.y) / (10.0 / 14.0)));   // walls
+  else if (uMode == 3) {                                                         // ball
+    vec3 d = normalize(vL); float lon = atan(d.z, d.x), lat = asin(clamp(d.y, -1.0, 1.0));
+    c = mix(uCol, uCol2, checker(vec2(lon / 3.14159 * 4.0, lat / 3.14159 * 4.0)));
+  } else if (uMode == 4) c = mix(uCol, uCol2, checker(vL.xz * 4.0));           // goal, its checker zoomed like CGGoal
+  if (uMode == 5) { float r = length(vL.xz) * 2.0; o = vec4(0.0, 0.0, 0.0, uAlpha * smoothstep(1.0, 0.2, r)); return; }
+  vec3 N = normalize(vN);
+  vec3 L = normalize(vec3(-0.321, 0.766, -0.557));    // Assignment 04's sun, in Unity space
+  float d = max(dot(N, L), 0.0);
+  c *= vec3(0.34, 0.36, 0.40) * 1.25 + vec3(0.85, 0.81, 0.71) * d * 0.85;
+  o = vec4(c, uAlpha);
+}`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, "aP"); gl.bindAttribLocation(prog, 1, "aN"); gl.bindAttribLocation(prog, 2, "aUV");
+gl.linkProgram(prog); gl.useProgram(prog);
+const U = {}; for (const n of ["uVP", "uM", "uMode", "uCol", "uCol2", "uTex", "uAlpha", "uST"]) U[n] = gl.getUniformLocation(prog, n);
+
+function mesh(P, N, T, I) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  [[P, 3], [N, 3], [T, 2]].forEach(([d, n], i) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0);
+  });
+  const e = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, e); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(I), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, n: I.length };
+}
+// Cube Guy's body (as CubeGuyBody.cs): the face on +z only, the other sides from a plain corner
+function cubeMesh(faceOnFront) {
+  const P = [], N = [], T = [], I = [];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const face = (n, up, front) => {
+    const r = cross(n, up), i = P.length / 3;
+    for (const [sr, su] of [[-1, -1], [-1, 1], [1, 1], [1, -1]]) {
+      P.push((n[0] + sr * r[0] + su * up[0]) / 2, (n[1] + sr * r[1] + su * up[1]) / 2, (n[2] + sr * r[2] + su * up[2]) / 2);
+      N.push(...n);
+      if (front) T.push((sr + 1) / 2, (su + 1) / 2); else T.push(0.04, 0.04);
+    }
+    I.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  };
+  face([0, 0, 1], [0, 1, 0], faceOnFront); face([0, 0, -1], [0, 1, 0], false);
+  face([1, 0, 0], [0, 1, 0], false); face([-1, 0, 0], [0, 1, 0], false);
+  face([0, 1, 0], [0, 0, 1], false); face([0, -1, 0], [0, 0, -1], false);
+  return mesh(P, N, T, I);
+}
+function sphereMesh(seg = 24, rings = 16) {
+  const P = [], N = [], T = [], I = [];
+  for (let r = 0; r <= rings; r++) for (let s = 0; s <= seg; s++) {
+    const th = r / rings * Math.PI, ph = s / seg * 2 * Math.PI;
+    const x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
+    P.push(x / 2, y / 2, z / 2); N.push(x, y, z); T.push(s / seg, r / rings);
+  }
+  for (let r = 0; r < rings; r++) for (let s = 0; s < seg; s++) {
+    const a = r * (seg + 1) + s, b = a + seg + 1;
+    I.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  return mesh(P, N, T, I);
+}
+function discMesh(seg = 48) {
+  const P = [0, 0, 0], N = [0, 1, 0], T = [0.5, 0.5], I = [];
+  for (let s = 0; s <= seg; s++) { const a = s / seg * 2 * Math.PI; P.push(Math.cos(a) / 2, 0, Math.sin(a) / 2); N.push(0, 1, 0); T.push(0, 0); }
+  for (let s = 1; s <= seg; s++) I.push(0, s, s + 1);
+  return mesh(P, N, T, I);
+}
+const CUBE = cubeMesh(true), BOX = cubeMesh(false), SPHERE = sphereMesh(), DISC = discMesh();
+
+const faceTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, faceTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([126, 214, 41, 255]));
+const img = new Image();
+img.onload = () => {
+  gl.bindTexture(gl.TEXTURE_2D, faceTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+};
+img.src = "%%FACE%%";
+
+// Unity-space transforms
+const TRS = (x, y, z, yaw, sx, sy, sz) => {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [c * sx, 0, -s * sx, 0, 0, sy, 0, 0, s * sz, 0, c * sz, 0, x, y, z, 1];
+};
+function quatTRS(x, y, z, q, sc) {
+  const [qx, qy, qz, qw] = q;
+  return [(1 - 2 * (qy * qy + qz * qz)) * sc, 2 * (qx * qy + qz * qw) * sc, 2 * (qx * qz - qy * qw) * sc, 0,
+    2 * (qx * qy - qz * qw) * sc, (1 - 2 * (qx * qx + qz * qz)) * sc, 2 * (qy * qz + qx * qw) * sc, 0,
+    2 * (qx * qz + qy * qw) * sc, 2 * (qy * qz - qx * qw) * sc, (1 - 2 * (qx * qx + qy * qy)) * sc, 0, x, y, z, 1];
+}
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; }
+  return o;
+}
+function lookAt(e, c, up) {
+  let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; let l = Math.hypot(...z); z = z.map((v) => v / l);
+  let x = [up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]]; l = Math.hypot(...x); x = x.map((v) => v / l);
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1];
+}
+const ortho = (l, r, b, t, n, f) => [2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (f - n), 0, -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n), 1];
+const MIRROR = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];   // Unity (left-handed) -> GL
+
+// Arena pieces, as CubeGuyAgent's Build Arena makes them
+const ARENA = [];
+{
+  const h = W.ArenaHalf, thick = 0.3, height = 1.2, b = W.Bevel;
+  ARENA.push(TRS(0, height / 2, -(h + thick / 2), 0, h * 2 + thick * 2, height, thick));
+  ARENA.push(TRS(0, height / 2, h + thick / 2, 0, h * 2 + thick * 2, height, thick));
+  ARENA.push(TRS(-(h + thick / 2), height / 2, 0, 0, thick, height, h * 2));
+  ARENA.push(TRS(h + thick / 2, height / 2, 0, 0, thick, height, h * 2));
+  for (let i = 0; i < 4; i++) {
+    const sx = i % 2 === 0 ? -1 : 1, sz = i < 2 ? -1 : 1;
+    const yaw = Math.atan2(sx, sz);
+    ARENA.push(TRS(sx * (h - b / 2) + sx * IS2 * thick / 2, height / 2, sz * (h - b / 2) + sz * IS2 * thick / 2, yaw, b * Math.SQRT2 + thick, height, thick));
+  }
+}
+
+// Camera: orthographic, from Unity (-45, 35, -45) like Assignment 04, orbiting 0.1 degree per step
+let camYaw = 0, orbit = true, dragging = false, moved = 0, lx = 0;
+const DEG = Math.PI / 180;
+function cameraVP() {
+  const aspect = canvas.width / canvas.height;
+  const halfH = Math.max(5.4, 8.8 / aspect), halfW = halfH * aspect;
+  const c = Math.cos(camYaw), s = Math.sin(camYaw);
+  const ux = -45 * c + -45 * s, uz = 45 * s + -45 * c;
+  const view = lookAt([ux, 35, -uz], [0, 0, 0], [0, 1, 0]);
+  return { VP: mul(mul(ortho(-halfW, halfW, -halfH, halfH, -100, 300), view), MIRROR), view, halfW, halfH };
+}
+
+// Click the floor to drop the ball there
+function floorPoint(clientX, clientY) {
+  const { view, halfW, halfH } = cameraVP();
+  const r = canvas.getBoundingClientRect();
+  const nx = ((clientX - r.left) / r.width) * 2 - 1, ny = 1 - ((clientY - r.top) / r.height) * 2;
+  // camera basis from the view matrix rows (GL space)
+  const X = [view[0], view[4], view[8]], Y = [view[1], view[5], view[9]], Z = [view[2], view[6], view[10]];
+  const t = [view[12], view[13], view[14]];
+  const eye = [0, 1, 2].map((i) => -(X[i] * t[0] + Y[i] * t[1] + Z[i] * t[2]));
+  const o = [0, 1, 2].map((i) => eye[i] + X[i] * nx * halfW + Y[i] * ny * halfH);
+  const d = Z.map((v) => -v);
+  if (Math.abs(d[1]) < 1e-6) return null;
+  const k = -o[1] / d[1];
+  return [o[0] + d[0] * k, -(o[2] + d[2] * k)];   // back to Unity space
+}
+function dropBall(p) {
+  const lim = W.ArenaHalf - W.BallRadius - 0.05;
+  let x = Math.max(-lim, Math.min(lim, p[0])), z = Math.max(-lim, Math.min(lim, p[1]));
+  const sx = x >= 0 ? 1 : -1, sz = z >= 0 ? 1 : -1, past = (x * sx + z * sz) * IS2 - BEVEL_LINE + W.BallRadius + 0.05;
+  if (past > 0) { x -= sx * IS2 * past; z -= sz * IS2 * past; }
+  // not straight into the goal
+  const gx = x - world.g[0], gz = z - world.g[1], gd = Math.hypot(gx, gz), minG = W.GoalRadius + 0.4;
+  if (gd < minG) { const f = gd > 1e-3 ? minG / gd : 1; x = world.g[0] + gx * f; z = world.g[1] + (gd > 1e-3 ? gz * f : minG); }
+  world.bp = [x, z]; world.bv = [0, 0]; world.scored = false;
+  if (pause > 0) { pause = 0; }
+  steps = 0; setStatus("New challenge");
+}
+
+canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lx = e.clientX; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lx; lx = e.clientX; moved += Math.abs(dx);
+  if (moved > 6) { canvas.classList.add("drag"); camYaw -= dx * 0.006; }
+});
+canvas.addEventListener("pointerup", (e) => {
+  dragging = false; canvas.classList.remove("drag");
+  if (moved <= 6) { const p = floorPoint(e.clientX, e.clientY); if (p) dropBall(p); }
+});
+canvas.addEventListener("pointercancel", () => { dragging = false; canvas.classList.remove("drag"); });
+$("reset").addEventListener("click", () => { pause = 0; newGame(); });
+$("spin").addEventListener("click", (e) => { orbit = !orbit; e.currentTarget.setAttribute("aria-pressed", String(orbit)); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.code === "KeyN") { pause = 0; newGame(); }
+});
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) { orbit = false; $("spin").setAttribute("aria-pressed", "false"); }
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+// Colours after the Unity materials (CGFloor, CGWall, CGGoal, CGBall)
+const COL = {
+  floorA: [0.84, 0.84, 0.83], floorB: [0.70, 0.70, 0.69], wallA: [0.62, 0.62, 0.62], wallB: [0.50, 0.50, 0.50],
+  goalA: [0.91, 0.62, 0.2], goalB: [0.55, 0.36, 0.1], ballA: [0.86, 0.12, 0.10], ballB: [0.55, 0.06, 0.05],
+};
+function draw(m, M, mode, c1, c2, alpha = 1) {
+  gl.uniformMatrix4fv(U.uM, false, M); gl.uniform1i(U.uMode, mode);
+  gl.uniform3fv(U.uCol, c1); gl.uniform3fv(U.uCol2, c2 || c1); gl.uniform1f(U.uAlpha, alpha);
+  gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
+}
+
+newGame();
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now; acc += dt;
+  while (acc >= W.Dt) { tick(); if (orbit && !dragging) camYaw += 0.1 * DEG; acc -= W.Dt; }
+  flash = Math.max(0, flash - dt * 1.5);
+
+  resize();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0xf6 / 255, 0xf4 / 255, 0xef / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(U.uVP, false, cameraVP().VP);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, faceTex); gl.uniform1i(U.uTex, 0);
+  gl.uniform4f(U.uST, 0.4, 0.4, -0.7, -0.6);   // CubeGuy.mat: tiling 0.4, offset (-0.7, -0.6)
+
+  const s = world, h = W.ArenaHalf;
+  draw(BOX, TRS(0, -0.05, 0, 0, h * 2 + 0.6, 0.1, h * 2 + 0.6), 2, COL.floorA, COL.floorB);
+  for (const M of ARENA) draw(BOX, M, 6, COL.wallA, COL.wallB);
+  const glow = 1 + flash * 0.5;
+  draw(DISC, TRS(s.g[0], 0.012, s.g[1], 0, W.GoalRadius * 2, 1, W.GoalRadius * 2), 4, COL.goalA.map((v) => Math.min(1, v * glow)), COL.goalB.map((v) => Math.min(1, v * glow)));
+
+  // soft shadows
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  draw(DISC, TRS(s.ap[0] + 0.12, 0.02, s.ap[1] + 0.12, 0, 1.5, 1, 1.5), 5, [0, 0, 0], null, 0.28);
+  draw(DISC, TRS(s.bp[0] + 0.08, 0.02, s.bp[1] + 0.08, 0, 0.95, 1, 0.95), 5, [0, 0, 0], null, 0.25);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+
+  draw(CUBE, TRS(s.ap[0], W.AgentRadius, s.ap[1], s.h, 1, 1, 1), 1, [1, 1, 1]);
+  draw(SPHERE, quatTRS(s.bp[0], W.BallRadius, s.bp[1], ballSpin, W.BallRadius * 2), 3, COL.ballA, COL.ballB);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 10000);
+</script>
+</body>
+</html>
