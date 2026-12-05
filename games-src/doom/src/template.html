@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doom Clone</title>
+<style>
+  /* Doom Clone: a trained agent clearing procedural rooms, seen through his eyes in a retro
+     raycaster. Museum chrome around a low-resolution game view. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #6d6a64; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1a18; color: var(--frame);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #map { position: fixed; right: 14px; top: 52px; width: 220px; height: 220px; background: rgba(27, 26, 24, 0.82);
+    border: 1px solid rgba(253, 252, 249, 0.35); border-radius: 8px; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: rgba(253, 252, 249, 0.7); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: rgba(253, 252, 249, 0.7); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: 999px;
+    background: rgba(253, 252, 249, 0.88); border: 1px solid var(--ink); color: var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: rgba(253, 252, 249, 0.75); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 2px #000; }
+  @media (max-width: 640px) {
+    #map { width: 140px; height: 140px; top: 70px; }
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="A first-person view of a trained agent clearing rooms of enemies and walking to the exit"></canvas>
+<canvas id="map" width="440" height="440" aria-label="Map of the level, with the agent's fifteen sensing rays"></canvas>
+<div class="ui top"><div><b>Doom Clone</b><span id="status" aria-live="polite"></span></div><div id="score"></div></div>
+<p class="ui hint" id="hint">His eyes are the fifteen rays on the map. Clear the room, then the exit opens.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <button id="new">New level</button>
+  <button id="maptoggle" aria-pressed="true">Map</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const META = %%META%%;
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const raw = bytes("%%BRAIN%%");
+const decide = makeBrain(f16ToF32(new Uint16Array(raw.buffer)), META);
+
+/* ---------------- Games ---------------- */
+const w = makeWorld(), stack = makeStack(), act = new Int32Array(4), rayHits = new Float32Array(D.Rays * 2);
+let steps = 0, pause = 0, cleared = 0, deaths = 0, recoil = 0, flash = 0;
+const hitFlash = new Map();
+const $ = (id) => document.getElementById(id);
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+const score = () => { $("score").textContent = `${cleared} cleared · ${deaths} down`; };
+
+function newLevel() {
+  generate(w, Math.random, 3, 3, 1, 1);
+  stack.reset(); steps = 0; act.fill(0); hitFlash.clear();
+  setStatus("Exit locked: 3 enemies"); score();
+}
+
+function tick() {
+  if (pause > 0) { pause -= D.Dt; if (pause <= 0) newLevel(); return; }
+  if (steps % D.DecisionPeriod === 0) decide(stack.push(w, rayHits), act, Math.random, false);
+  const before = enemiesLeft(w);
+  step(w, act[0], act[1], act[2], act[3], 1);
+  steps++;
+  if (w.fired) { recoil = 1; flash = 1; if (w.shotHit) hitFlash.set(w.shotHit, 0.15); }
+  const left = enemiesLeft(w);
+  if (left !== before) setStatus(left ? `Exit locked: ${left} ${left === 1 ? "enemy" : "enemies"}` : "Exit open");
+  if (w.reachedExit) { cleared++; score(); setStatus(`Cleared in ${(steps * D.Dt).toFixed(1)} s`); pause = 1.6; }
+  else if (w.died) { deaths++; score(); setStatus("Down"); pause = 1.6; }
+  else if (steps >= D.MaxStep) { setStatus("Out of time"); pause = 1.2; }
+}
+
+/* ---------------- Raycaster ---------------- */
+const view = $("view"), g = view.getContext("2d");
+const FOV = 80 * Math.PI / 180, EYE = 1.0, WALL_H = 2.0;
+let W = 320, H = 200, focal = 1, zbuf = new Float32Array(W);
+function resize() {
+  H = 200; W = Math.max(240, Math.min(480, Math.round(H * innerWidth / innerHeight)));
+  if (view.width !== W || view.height !== H) { view.width = W; view.height = H; zbuf = new Float32Array(W); }
+  focal = (W / 2) / Math.tan(FOV / 2);
+}
+
+// Which segment a ray hits, and where along it (for corner lines)
+function castWallsDetailed(ox, oy, dx, dy, maxT) {
+  let best = maxT, idx = -1, u = 0;
+  for (let k = 0; k < w.walls.length; k++) {
+    const s = w.walls[k], ex = s[2] - s[0], ey = s[3] - s[1];
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-8) continue;
+    const aox = s[0] - ox, aoy = s[1] - oy;
+    const t = (aox * ey - aoy * ex) / den, uu = (aox * dy - aoy * dx) / den;
+    if (t >= 0 && uu >= 0 && uu <= 1 && t < best) { best = t; idx = k; u = uu * Math.hypot(ex, ey); }
+  }
+  return { t: best, idx, u };
+}
+
+// Square colours: slate, ochre, sage, in the museum's palette
+const SQUARE_COL = [[74, 90, 102], [176, 134, 52], [109, 122, 88]];
+function wallOwner(s) {
+  const mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2;
+  let best = 0, bd = Infinity;
+  w.squares.forEach((q, i) => { const d = Math.max(Math.abs(mx - q[0]), Math.abs(my - q[1])); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+let owners = [];
+
+// Sprites, drawn once and sliced by column
+function sprite(wpx, hpx, draw) { const c = document.createElement("canvas"); c.width = wpx; c.height = hpx; draw(c.getContext("2d"), wpx, hpx); return c; }
+const SPR = {
+  enemy: sprite(32, 72, (c, sw, sh) => {
+    c.fillStyle = "#a2382a"; c.beginPath(); c.roundRect(3, 4, sw - 6, sh - 8, 14); c.fill();
+    c.fillStyle = "#6e1f16"; c.fillRect(3, sh - 22, sw - 6, 4);
+    c.fillStyle = "#fdfcf9"; c.fillRect(8, 16, 6, 6); c.fillRect(sw - 14, 16, 6, 6);
+    c.fillStyle = "#1b1a18"; c.fillRect(10, 18, 3, 3); c.fillRect(sw - 12, 18, 3, 3);
+    c.fillStyle = "#1b1a18"; c.fillRect(10, 30, sw - 20, 3);
+  }),
+  enemyHit: sprite(32, 72, (c, sw, sh) => { c.fillStyle = "#fdfcf9"; c.beginPath(); c.roundRect(3, 4, sw - 6, sh - 8, 14); c.fill(); }),
+  health: sprite(24, 24, (c, sw, sh) => {
+    c.fillStyle = "#e9e6df"; c.fillRect(1, 1, sw - 2, sh - 2);
+    c.fillStyle = "#3f8f4a"; c.fillRect(10, 4, 4, 16); c.fillRect(4, 10, 16, 4);
+  }),
+  exitLocked: sprite(32, 64, (c, sw, sh) => {
+    c.fillStyle = "#4b1610"; c.fillRect(2, 0, sw - 4, sh);
+    c.fillStyle = "#a2382a"; for (let y = 4; y < sh; y += 10) c.fillRect(2, y, sw - 4, 3);
+  }),
+  exitOpen: sprite(32, 64, (c, sw, sh) => {
+    const gr = c.createLinearGradient(0, 0, 0, sh); gr.addColorStop(0, "rgba(224,178,58,0)"); gr.addColorStop(1, "rgba(224,178,58,0.95)");
+    c.fillStyle = gr; c.fillRect(2, 0, sw - 4, sh);
+    c.fillStyle = "rgba(253,252,249,0.8)"; c.fillRect(sw / 2 - 2, 0, 4, sh);
+  }),
+};
+
+function render() {
+  resize();
+  const fx = Math.sin(w.h), fy = Math.cos(w.h), rx = Math.cos(w.h), ry = -Math.sin(w.h);
+  const horizon = H / 2;
+  // ceiling and floor
+  let gr = g.createLinearGradient(0, 0, 0, horizon); gr.addColorStop(0, "#1b1a18"); gr.addColorStop(1, "#3a3733");
+  g.fillStyle = gr; g.fillRect(0, 0, W, horizon);
+  gr = g.createLinearGradient(0, horizon, 0, H); gr.addColorStop(0, "#47423a"); gr.addColorStop(1, "#7a7266");
+  g.fillStyle = gr; g.fillRect(0, horizon, W, H - horizon);
+
+  // walls, one column at a time
+  for (let x = 0; x < W; x++) {
+    const cam = (x + 0.5 - W / 2) / focal;
+    let dx = fx + rx * cam, dy = fy + ry * cam; const m = Math.hypot(dx, dy); dx /= m; dy /= m;
+    const hit = castWallsDetailed(w.ap[0], w.ap[1], dx, dy, 60);
+    const perp = hit.t / m * 1;            // distance along the view direction
+    const depth = hit.t * (1 / Math.hypot(1, cam)) * 1;
+    zbuf[x] = depth;
+    if (hit.idx < 0) continue;
+    const top = horizon - focal * (WALL_H - EYE) / depth, bot = horizon + focal * EYE / depth;
+    const s = w.walls[hit.idx], col = SQUARE_COL[owners[hit.idx] % 3];
+    const side = Math.abs(s[2] - s[0]) > Math.abs(s[3] - s[1]) ? 1 : 0.78;     // Wolfenstein-style light and dark sides
+    const fog = Math.max(0.25, 1 - depth / 18);
+    const k = side * fog;
+    g.fillStyle = `rgb(${col[0] * k | 0},${col[1] * k | 0},${col[2] * k | 0})`;
+    g.fillRect(x, top, 1, bot - top);
+    // panel seams every 2 units, and a dark band at the floor
+    const seam = hit.u % 2;
+    if (seam < 0.05 || seam > 1.95 || hit.u < 0.06 || Math.abs(hit.u - Math.hypot(s[2] - s[0], s[3] - s[1])) < 0.06) {
+      g.fillStyle = "rgba(27,26,24,0.55)"; g.fillRect(x, top, 1, bot - top);
+    }
+    g.fillStyle = "rgba(27,26,24,0.35)"; g.fillRect(x, bot - (bot - top) * 0.08, 1, (bot - top) * 0.08);
+    void perp;
+  }
+
+  // sprites, far to near
+  const list = [];
+  for (const e of w.enemies) if (e.alive) list.push({ p: e.p, img: (hitFlash.get(e) || 0) > 0 ? SPR.enemyHit : SPR.enemy, wd: 0.8, ht: 1.8, z0: 0 });
+  for (const p of w.pickups) if (!p.taken) list.push({ p: p.p, img: SPR.health, wd: 0.5, ht: 0.5, z0: 0.05 });
+  list.push({ p: w.exit, img: exitOpen(w) ? SPR.exitOpen : SPR.exitLocked, wd: 1.2, ht: exitOpen(w) ? 2.0 : 1.6, z0: 0 });
+  for (const s of list) { const ex = s.p[0] - w.ap[0], ey = s.p[1] - w.ap[1]; s.depth = ex * fx + ey * fy; s.side = ex * rx + ey * ry; }
+  list.sort((a, b) => b.depth - a.depth);
+  for (const s of list) {
+    if (s.depth < 0.15) continue;
+    const sx = W / 2 + (s.side / s.depth) * focal;
+    const pw = s.wd * focal / s.depth;
+    const top = horizon - focal * (s.z0 + s.ht - EYE) / s.depth, bot = horizon - focal * (s.z0 - EYE) / s.depth;
+    const x0 = Math.floor(sx - pw / 2), x1 = Math.ceil(sx + pw / 2);
+    const fog = Math.max(0.35, 1 - s.depth / 18);
+    g.globalAlpha = fog < 1 ? 0.55 + 0.45 * fog : 1;
+    for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
+      if (zbuf[x] < s.depth) continue;
+      const u = (x - x0) / (x1 - x0);
+      g.drawImage(s.img, Math.min(s.img.width - 1, Math.floor(u * s.img.width)), 0, 1, s.img.height, x, top, 1, bot - top);
+    }
+    g.globalAlpha = 1;
+  }
+
+  // the gun
+  const gy = H - 34 + recoil * 6, gx = W / 2 - 10;
+  if (flash > 0.5) { g.fillStyle = "rgba(240,200,90,0.9)"; g.beginPath(); g.arc(W / 2, gy - 6, 9, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = "#2a2825"; g.fillRect(gx, gy, 20, 40);
+  g.fillStyle = "#4a5a66"; g.fillRect(gx + 4, gy - 4, 12, 10);
+  g.fillStyle = "#8c9298"; g.fillRect(gx + 8, gy - 8, 4, 6);
+  // health bar
+  g.fillStyle = "rgba(27,26,24,0.7)"; g.fillRect(8, H - 14, 62, 8);
+  g.fillStyle = w.health > 40 ? "#3f8f4a" : "#a2382a"; g.fillRect(9, H - 13, Math.max(0, 60 * w.health / D.MaxHealth), 6);
+}
+
+/* ---------------- Map: the level and his fifteen rays ---------------- */
+const mapC = $("map"), mg = mapC.getContext("2d");
+const RAY_COL = ["rgba(253,252,249,0.55)", "#e0564a", "#5fbf6a", "#e0b23a"];
+function drawMap() {
+  if (mapC.hidden) return;
+  const Wm = mapC.width, Hm = mapC.height;
+  mg.clearRect(0, 0, Wm, Hm);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const q of w.squares) { x0 = Math.min(x0, q[0] - 4); x1 = Math.max(x1, q[0] + 4); y0 = Math.min(y0, q[1] - 4); y1 = Math.max(y1, q[1] + 4); }
+  const sc = Math.min((Wm - 30) / (x1 - x0), (Hm - 30) / (y1 - y0));
+  const ox = Wm / 2 - (x0 + x1) / 2 * sc, oy = Hm / 2 + (y0 + y1) / 2 * sc;
+  const P = (p) => [ox + p[0] * sc, oy - p[1] * sc];     // +y (Unity z) is up on the map
+  w.squares.forEach((q, i) => { const c = SQUARE_COL[i % 3]; mg.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},0.35)`; const a = P([q[0] - 4, q[1] + 4]); mg.fillRect(a[0], a[1], 8 * sc, 8 * sc); });
+  mg.strokeStyle = "#fdfcf9"; mg.lineWidth = 3; mg.lineCap = "round";
+  for (const s of w.walls) { const a = P([s[0], s[1]]), b = P([s[2], s[3]]); mg.beginPath(); mg.moveTo(a[0], a[1]); mg.lineTo(b[0], b[1]); mg.stroke(); }
+  // rays: what the brain actually senses
+  const A = P(w.ap);
+  mg.lineWidth = 2;
+  for (let r = 0; r < D.Rays; r++) {
+    const a = w.h + (r / (D.Rays - 1) - 0.5) * D.RayFov, t = rayHits[r * 2], kind = rayHits[r * 2 + 1];
+    const B = P([w.ap[0] + Math.sin(a) * t, w.ap[1] + Math.cos(a) * t]);
+    mg.strokeStyle = kind >= 0 ? RAY_COL[kind] : "rgba(253,252,249,0.15)";
+    mg.beginPath(); mg.moveTo(A[0], A[1]); mg.lineTo(B[0], B[1]); mg.stroke();
+  }
+  const E = P(w.exit);
+  mg.fillStyle = exitOpen(w) ? "#e0b23a" : "#6e1f16"; mg.beginPath(); mg.arc(E[0], E[1], D.ExitRadius * sc, 0, Math.PI * 2); mg.fill();
+  for (const p of w.pickups) if (!p.taken) { const Q = P(p.p); mg.fillStyle = "#5fbf6a"; mg.fillRect(Q[0] - 5, Q[1] - 5, 10, 10); }
+  for (const e of w.enemies) if (e.alive) { const Q = P(e.p); mg.fillStyle = "#e0564a"; mg.beginPath(); mg.arc(Q[0], Q[1], D.EnemyRadius * sc, 0, Math.PI * 2); mg.fill(); }
+  if (w.fired || flash > 0.2) { const S = P(w.shotEnd); mg.strokeStyle = "rgba(240,200,90,0.9)"; mg.lineWidth = 2; mg.beginPath(); mg.moveTo(A[0], A[1]); mg.lineTo(S[0], S[1]); mg.stroke(); }
+  // him
+  const f = [Math.sin(w.h), Math.cos(w.h)], r = [Math.cos(w.h), -Math.sin(w.h)], sz = 0.55;
+  const tip = P([w.ap[0] + f[0] * sz, w.ap[1] + f[1] * sz]);
+  const l = P([w.ap[0] - f[0] * sz * 0.6 - r[0] * sz * 0.6, w.ap[1] - f[1] * sz * 0.6 - r[1] * sz * 0.6]);
+  const rr = P([w.ap[0] - f[0] * sz * 0.6 + r[0] * sz * 0.6, w.ap[1] - f[1] * sz * 0.6 + r[1] * sz * 0.6]);
+  mg.fillStyle = "#fdfcf9"; mg.beginPath(); mg.moveTo(tip[0], tip[1]); mg.lineTo(l[0], l[1]); mg.lineTo(rr[0], rr[1]); mg.closePath(); mg.fill();
+}
+
+/* ---------------- Controls and loop ---------------- */
+$("new").addEventListener("click", () => { pause = 0; newLevel(); owners = w.walls.map(wallOwner); });
+$("maptoggle").addEventListener("click", (e) => { mapC.hidden = !mapC.hidden; e.currentTarget.setAttribute("aria-pressed", String(!mapC.hidden)); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.code === "KeyN") { pause = 0; newLevel(); owners = w.walls.map(wallOwner); }
+  if (e.code === "KeyM") $("maptoggle").click();
+});
+
+newLevel(); owners = w.walls.map(wallOwner);
+let last = performance.now(), acc = 0, lastWalls = w.walls;
+function frame(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now; acc += dt;
+  while (acc >= D.Dt) { tick(); acc -= D.Dt; }
+  if (w.walls !== lastWalls) { owners = w.walls.map(wallOwner); lastWalls = w.walls; }
+  recoil = Math.max(0, recoil - dt * 6); flash = Math.max(0, flash - dt * 10);
+  for (const [e, t] of hitFlash) { if (t - dt <= 0) hitFlash.delete(e); else hitFlash.set(e, t - dt); }
+  render(); drawMap();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 10000);
+</script>
+</body>
+</html>

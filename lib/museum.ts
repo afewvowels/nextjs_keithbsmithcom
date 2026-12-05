@@ -7,7 +7,8 @@
  *   `floorPlinths` is on.
  * - Any wall slot listed in `plinths` shows a plinth against the wall instead of a frame.
  *   A work on a plinth is sealed in a snowglobe, burns on it if its `vessel` is "flame", or
- *   stands on it as a block of sea if its `vessel` is "water".
+ *   stands on it as a block of sea if its `vessel` is "water", or floats over it as a cloud if
+ *   its `vessel` is "cloud".
  * - `works[i]` is the id of the work in slot i, or null for a reserved spot.
  */
 
@@ -37,8 +38,9 @@ export type Work = {
   notes?: string;
   links?: Link[];
   /** What a work on a plinth stands in: a snowglobe (the default), "flame", the burning
-      orb from lib/flame.ts, or "water", the block of sea from lib/water.ts */
-  vessel?: "globe" | "flame" | "water";
+      orb from lib/flame.ts, "water", the block of sea from lib/water.ts, or "cloud", the
+      floating cumulus from lib/cloud.ts */
+  vessel?: "globe" | "flame" | "water" | "cloud";
   /** A browser-playable piece, served from public/ and opened in the screening room */
   play?: { src: string; title: string; needs?: string };
   /** A catalogue work (like WePlay) lists a whole body of work in its panel */
@@ -240,6 +242,24 @@ export const WORKS: Record<string, Work> = {
       needs: "Drag across the water to stir it, drag beside it to turn. The sliders set the sea state, the chop, the foam and the sun.",
     },
   },
+  cumulus: {
+    id: "cumulus",
+    title: "Cumulus",
+    catalogue: "Cloud study",
+    medium: "2026 · JavaScript, WebGL2 · a volumetric cloud rendered live in the browser",
+    art: "cumulus",
+    vessel: "cloud",
+    tag: "Interactive, WebGL",
+    label: [
+      "A cloud floats above its plinth, its top slowly boiling. On the plinth it is a drawing; press Play and it becomes real vapour, lit by a low or a high sun, with its shadow across the plinth below.",
+      "Nothing is modelled. The cloud is a loose heap of soft blobs, eaten away by two kinds of 3D noise that drift with the wind and rise on warm air, and it is drawn by marching rays through it: at every step the light is traced on toward the sun, scattered forward and back, and dimmed where the cloud is thick. Click it to make it puff up. Raise the weather from fair to thunderstorm and watch it tower into an anvil, darken, and rain.",
+    ],
+    play: {
+      src: "/games/cumulus/index.html",
+      title: "Cumulus",
+      needs: "Click the cloud to puff it up, drag to turn. The sliders set the weather, the wind, the detail and the sun. The thunderstorm has lightning flashes (fewer than three a second, none with reduced motion).",
+    },
+  },
   chameleon: {
     id: "chameleon",
     title: "Chameleon",
@@ -277,6 +297,24 @@ export const WORKS: Record<string, Work> = {
       needs: "Click the floor to drop the ball somewhere new. Drag to turn the arena; Orbit stops the slow spin.",
     },
   },
+  "doom-clone": {
+    id: "doom-clone",
+    title: "Doom Clone",
+    catalogue: "unity_ml-agents_exhibits · after unity_00_11_ml-agents_doom_clone (2019)",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    art: "doom",
+    tag: "Trained agent, raycaster",
+    label: [
+      "Every level is new: one to three square rooms in a line or an L, staggered, with three red enemies, a health pack and an exit that stays locked until the last enemy falls. The agent sees through fifteen rays, drawn on the map, and a few numbers: his health, how many enemies are left, and which way to walk. Nobody pays him for kills; he fights because enemies stand between him and the door.",
+      "He learned in three lessons, one room and one slow enemy first, and was clearing full levels within a million steps. In testing he cleared 300 levels out of 300, in about four and a half seconds each. The 2019 version had four weapons, a boss and pickups, and never learned anything: its health and ammo went into the network as raw numbers, one of them over two billion.",
+      "The first-person view is drawn here the way Wolfenstein 3D drew its corridors, one column at a time, from the same walls his rays measure.",
+    ],
+    play: {
+      src: "/games/doom/index.html",
+      title: "Doom Clone",
+      needs: "Watch him clear rooms; New level deals a fresh one. The map shows what his rays see.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -295,8 +333,8 @@ export const GALLERIES: Gallery[] = [
     number: "02",
     name: "3D & Animation",
     summary: "Modelling, rendering and medical animation.",
-    works: [null, "shatter", "swell", null, "ember", null],
-    plinths: [1, 2, 4],
+    works: [null, "shatter", "swell", "cumulus", "ember", null],
+    plinths: [1, 2, 3, 4],
     plan: { x: 310, y: 20, w: 270, h: 120 },
   },
   {
@@ -312,7 +350,7 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: [null, null, "chameleon", "cube-guy", null, null],
+    works: [null, null, "chameleon", "cube-guy", "doom-clone", null],
     plinths: [2],
     plan: { x: 310, y: 160, w: 270, h: 120 },
   },

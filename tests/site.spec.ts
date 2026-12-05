@@ -117,6 +117,20 @@ test("Cube Guy plays in the screening room", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the Doom Clone plays in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#doom-clone");
+  await expect(panel(page).getByRole("heading", { name: "Doom Clone", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#view")).toBeAttached();
+  await expect(game.getByRole("button", { name: "New level" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("the game is served as a static page for phones", async ({ page }) => {
   const res = await page.goto("/games/assignment-04/index.html");
   expect(res?.status()).toBe(200);
@@ -164,8 +178,11 @@ test("Shatter opens in the screening room and breaks when clicked", async ({ pag
   // the form's centre hangs a little above the middle of the frame: click it and it comes apart
   const canvas = piece.locator("canvas#gl");
   const box = await canvas.boundingBox();
-  await canvas.click({ position: { x: box!.width / 2, y: box!.height * 0.4 } });
-  await expect(piece.locator("p#desc")).toContainText(/Broken into \d+ pieces/, { timeout: 15000 });
+  // the new form scales in for about a second and ignores clicks until it has landed, so keep clicking
+  await expect(async () => {
+    await canvas.click({ position: { x: box!.width / 2, y: box!.height * 0.4 } });
+    await expect(piece.locator("p#desc")).toContainText(/Broken into \d+ pieces/, { timeout: 2000 });
+  }).toPass({ timeout: 15000 });
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
@@ -193,6 +210,7 @@ test("Ember burns on its plinth as a drawing, and Play lights the real fire", as
   // one plinth still holds a snowglobe (Shatter); Ember's holds the burning orb
   await expect(page.locator(".room .globe .flame-svg")).toHaveCount(1);
   await expect(page.locator(".room .globe .water-svg")).toHaveCount(1);
+  await expect(page.locator(".room .globe .cloud-svg")).toHaveCount(1);
   await expect(page.locator(".room .globe .flame-svg animate").first()).toBeAttached();
 
   await page.goto("/galleries/3d-and-animation#ember");
@@ -225,6 +243,25 @@ test("Swell stands on its plinth as a block of sea, and Play sets the waves roll
   await expect(sea.locator("canvas#gl")).toBeAttached();
   await sea.locator("#k-sea").fill("4");
   await expect(sea.locator("h1#name")).toHaveText("Storm");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("Cumulus floats over its plinth as a drawing, and Play brings up the real cloud", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/3d-and-animation#cumulus");
+  await expect(panel(page).getByRole("heading", { name: "Cumulus", level: 2 })).toBeVisible();
+  const close = page.locator(".crisp");
+  await expect(close.locator(".cloud-svg")).toBeAttached();
+  await expect(close).toHaveClass(/shake/);
+
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const sky = page.frameLocator(".theatre iframe");
+  await expect(sky.locator("canvas#gl")).toBeAttached();
+  await sky.locator("#k-weather").fill("4");
+  await expect(sky.locator("h1#name")).toHaveText("Thunderstorm");
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);

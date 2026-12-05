@@ -8,6 +8,7 @@
  */
 
 import { ART } from "./art";
+import { cloudSvg } from "./cloud";
 import { flameSvg } from "./flame";
 import { globeSvg } from "./globe";
 import { waterSvg } from "./water";
@@ -151,11 +152,12 @@ export function createRoom(o: RoomOptions): RoomHandle {
   }
 
   /** What stands on the plinth in slot i: a line-drawn flame for a work whose vessel is "flame",
-      a block of sea for "water", otherwise the snowglobe, its work sealed inside, or empty with "Reserved" in the snow */
+      a block of sea for "water", a floating cloud for "cloud", otherwise the snowglobe, its work sealed inside, or empty with "Reserved" in the snow */
   const globeFor = (i: number, id: string) => {
     const w = workAt(g, i);
     if (w?.vessel === "flame") return flameSvg({ id, seed: i + 1, still: reduceMotion, orb: false });
     if (w?.vessel === "water") return waterSvg({ id, seed: i + 1, still: reduceMotion });
+    if (w?.vessel === "cloud") return cloudSvg({ id, seed: i + 1, still: reduceMotion });
     return globeSvg({ id, seed: i + 1, art: w?.art, label: w ? undefined : "Reserved" });
   };
 

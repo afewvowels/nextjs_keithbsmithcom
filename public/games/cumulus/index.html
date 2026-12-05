@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cumulus</title>
+<!--
+  Cumulus: a cloud floating over a plinth (WebGL2).
+  The cloud is a cluster of soft blobs (a smooth union of spheres, flattened ones for the anvil),
+  given a flat base and eaten into by two tiling 3D noises baked at load time: Perlin-Worley for
+  the billows and Worley fBm for the wisps. Both drift with the wind and rise, so the cloud boils.
+  It is raymarched at reduced resolution: each step marches a short way toward the sun for its
+  self-shadowing, then lights itself with a two-lobe phase function, a few octaves of multiple
+  scattering and the "powder" darkening of thin edges. The plinth top catches the cloud's shadow.
+  Weather grows the cloud from a fair-weather puff to a cumulonimbus with an anvil, rain and
+  lightning. Hand-written, no build step: this file is the source. Escape posts "museum:close".
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0a0a; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e9e2d6;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { cursor: grab; }
+  #gl.over { cursor: pointer; }
+  #gl.turning { cursor: grabbing; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8a857b; }
+  .title b { color: #e9e2d6; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; max-width: calc(50vw - 150px); }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #8a857b; max-width: 34em; }
+  .knobs { position: fixed; top: 14px; right: 14px; width: 230px; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px;
+           align-items: center; font-size: 12px; color: #a19b90; background: rgba(11,10,10,.55); padding: 10px 12px 12px;
+           border: 1px solid rgba(233,226,214,.14); border-radius: 10px; }
+  .knobs input { width: 100%; accent-color: #7fa6c9; margin: 0; }
+  .btns { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px; }
+  .btns button { flex: 1; font: inherit; font-size: 12px; color: #e9e2d6; background: transparent; border: 1.5px solid rgba(233,226,214,.25);
+                 border-radius: 999px; padding: 5px 10px; cursor: pointer; }
+  .btns button:hover { border-color: #e9e2d6; }
+  .btns button i { font-style: normal; color: #8a857b; font-size: 11px; margin-right: 5px; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #6e6a62; text-align: right; }
+  @media (max-width: 640px) {
+    .knobs { left: 10px; right: 10px; width: auto; top: 40px; }
+    .hint { display: none; }
+    .caption { right: 22px; max-width: none; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #8a857b; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="-1" aria-label="A cloud floating over a plinth, its top slowly boiling. Click the cloud to make it puff up, drag to turn it."></canvas>
+<div class="hud title"><b>Cumulus</b> · volumetric cloud, live</div>
+<div class="knobs" role="group" aria-label="Sky">
+  <label for="k-weather">Weather</label><input id="k-weather" type="range" min="0" max="4" step="1" value="1">
+  <label for="k-wind">Wind</label><input id="k-wind" type="range" min="0" max="2" step="0.05" value="0.6">
+  <label for="k-detail">Detail</label><input id="k-detail" type="range" min="0" max="2" step="0.05" value="1">
+  <label for="k-sun">Sun</label><input id="k-sun" type="range" min="0.03" max="1" step="0.01" value="0.45">
+  <div class="btns"><button id="b-puff" type="button"><i>P</i>Puff</button><button id="b-bolt" type="button"><i>L</i>Bolt</button><button id="b-new" type="button"><i>N</i>New</button></div>
+</div>
+<div class="hud caption"><h1 id="name">Cumulus</h1><p id="desc">Heaps of cloud rising on warm air. Their tops boil and bloom.</p></div>
+<div class="hud hint">Click the cloud to puff it up · drag to turn</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+<script>
+"use strict";
+(() => {
+const cv = document.getElementById("gl");
+const gl = cv.getContext("webgl2", { antialias: true, premultipliedAlpha: true });
+const fail = (m) => { const f = document.getElementById("fail"); f.textContent = m; f.style.display = "grid"; };
+if (!gl) return fail("This piece needs WebGL 2.");
+const calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- a tiny seeded random ---------- */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/* ---------- the noise: 64^3, tiling, baked once ----------
+   R: Perlin-Worley (billowy Perlin fBm, floored by Worley fBm) for the shape
+   G: Worley fBm at 4/8/16 cells, B: Worley fBm at 8/16/32 cells, for the wisps */
+const NR = 64;
+function bakeNoise() {
+  const R = rng(7), vox = NR * NR * NR;
+  /* Worley: one feature point per cell, cells wrap */
+  const worley = (f) => {
+    const pts = new Float32Array(f * f * f * 3);
+    for (let i = 0; i < pts.length; i++) pts[i] = R();
+    const out = new Float32Array(vox);
+    let o = 0;
+    for (let z = 0; z < NR; z++) for (let y = 0; y < NR; y++) for (let x = 0; x < NR; x++, o++) {
+      const px = (x + 0.5) / NR * f, py = (y + 0.5) / NR * f, pz = (z + 0.5) / NR * f;
+      const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz);
+      let m = 9;
+      for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const ix = cx + i, iy = cy + j, iz = cz + k;
+        const c = ((((iz % f) + f) % f) * f + (((iy % f) + f) % f)) * f + (((ix % f) + f) % f);
+        const dx = ix + pts[c * 3] - px, dy = iy + pts[c * 3 + 1] - py, dz = iz + pts[c * 3 + 2] - pz;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d < m) m = d;
+      }
+      out[o] = 1 - Math.min(1, Math.sqrt(m));
+    }
+    return out;
+  };
+  /* gradient noise with a period of f lattice cells */
+  const perlin = (f) => {
+    const g = new Float32Array(f * f * f * 3);
+    for (let i = 0; i < f * f * f; i++) {
+      const u = R() * 2 - 1, a = R() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+      g[i * 3] = s * Math.cos(a); g[i * 3 + 1] = s * Math.sin(a); g[i * 3 + 2] = u;
+    }
+    const out = new Float32Array(vox), fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+    let o = 0;
+    for (let z = 0; z < NR; z++) for (let y = 0; y < NR; y++) for (let x = 0; x < NR; x++, o++) {
+      const px = x / NR * f, py = y / NR * f, pz = z / NR * f;
+      const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz);
+      const fx = px - cx, fy = py - cy, fz = pz - cz;
+      const dotc = (i, j, k) => {
+        const c = (((cz + k) % f) * f + ((cy + j) % f)) * f + ((cx + i) % f);
+        return g[c * 3] * (fx - i) + g[c * 3 + 1] * (fy - j) + g[c * 3 + 2] * (fz - k);
+      };
+      const u = fade(fx), v = fade(fy), w = fade(fz), L = (a, b, t) => a + (b - a) * t;
+      out[o] = L(L(L(dotc(0, 0, 0), dotc(1, 0, 0), u), L(dotc(0, 1, 0), dotc(1, 1, 0), u), v),
+                 L(L(dotc(0, 0, 1), dotc(1, 0, 1), u), L(dotc(0, 1, 1), dotc(1, 1, 1), u), v), w);
+    }
+    return out;
+  };
+  const w4 = worley(4), w8 = worley(8), w16 = worley(16), w32 = worley(32);
+  const p4 = perlin(4), p8 = perlin(8), p16 = perlin(16), p32 = perlin(32);
+  const data = new Uint8Array(vox * 4);
+  const b = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  for (let i = 0; i < vox; i++) {
+    const wf = w4[i] * 0.625 + w8[i] * 0.25 + w16[i] * 0.125;
+    const wd = w8[i] * 0.625 + w16[i] * 0.25 + w32[i] * 0.125;
+    let pf = p4[i] + p8[i] * 0.5 + p16[i] * 0.25 + p32[i] * 0.125;
+    pf = Math.abs(pf * 0.9);                       // billowy
+    pf = 1 - Math.min(1, pf * 1.6);
+    const pw = pf * (1 - wf) + wf;                  // remap(perlin, 0, 1, worley, 1)
+    data[i * 4] = b(pw); data[i * 4 + 1] = b(wf); data[i * 4 + 2] = b(wd); data[i * 4 + 3] = 255;
+  }
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_3D, t);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, NR, NR, NR, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, p, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return t;
+}
+
+/* ---------- the room ---------- */
+const PT = -1.45;           // plinth top
+const BASE = -0.55;         // the cloud's flat base
+const MAXB = 32;
+
+/* ---------- GL ---------- */
+function prog(vs, fs, attrs = []) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t);
+    gl.shaderSource(sh, "#version 300 es\nprecision highp float;\nprecision highp sampler3D;\n" + s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name.replace(/\[0\]$/, "")] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+
+/* the cloud itself, shared by the raymarch and the plinth's shadow */
+const CLOUD = `
+uniform sampler3D noiseT;
+uniform vec4 bA[${MAXB}];      // blob centre, radius
+uniform float bS[${MAXB}];     // vertical squash (anvil blobs are flat)
+uniform int nb;
+uniform vec3 drift, rise;
+uniform float erode, sigma, baseY, gloom;
+uniform vec4 bound;            // bounding sphere
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+float field(vec3 p){
+  float d = 1e3;
+  for (int i = 0; i < ${MAXB}; i++) {
+    if (i >= nb) break;
+    vec3 q = p - bA[i].xyz; q.y *= bS[i];
+    d = smin(d, length(q) - bA[i].w, .42);
+  }
+  return d;
+}
+float remap(float x, float a, float b, float c, float d){ return c + (x - a) / (b - a) * (d - c); }
+float dens(vec3 p, float d, bool fine){
+  float cov = clamp(.5 - d * 1.55, 0., 1.);
+  cov *= smoothstep(baseY - .03, baseY + .2, p.y);
+  if (cov <= 0.) return 0.;
+  vec4 n = texture(noiseT, (p - drift) * .46);
+  float shape = n.r * .7 + n.g * .3;
+  float c = clamp(remap(shape, 1. - cov, 1., 0., 1.), 0., 1.) * cov;
+  if (fine && c > 0.) {
+    float h = clamp((p.y - baseY) * .9, 0., 1.);
+    float w = texture(noiseT, (p - rise) * 1.25).b;
+    w = mix(w, 1. - w, clamp(h * 3., 0., 1.));      // wispy underneath, billowy on top
+    c = clamp(remap(c, w * erode * .32, 1., 0., 1.), 0., 1.);
+  }
+  return c;
+}
+vec2 hitSphere(vec3 ro, vec3 rd, vec4 s){
+  vec3 oc = ro - s.xyz; float b = dot(oc, rd), c = dot(oc, oc) - s.w * s.w, h = b * b - c;
+  if (h < 0.) return vec2(1e9, -1e9);
+  h = sqrt(h); return vec2(-b - h, -b + h);
+}
+float tauTo(vec3 p, vec3 L, int steps, float len){
+  float tau = 0., s = 0., ds = len / float(steps);
+  for (int i = 0; i < 24; i++) {
+    if (i >= steps) break;
+    vec3 q = p + L * (s + ds * .5);
+    float d = field(q);
+    if (d < .35) tau += dens(q, d, false) * ds;
+    s += ds;
+  }
+  return tau * sigma;
+}`;
+
+let P;
+try { P = {
+  cloud: prog(`void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}`,
+  CLOUD + `
+  uniform vec2 res;
+  uniform vec3 cam, cx, cy, cz, sun, sunCol, skyCol, gndCol, flashCol;
+  uniform vec4 flash;
+  uniform float tanH, aspect, powder, ambK;
+  out vec4 o;
+  float hg(float c, float g){ float g2 = g * g; return (1. - g2) / pow(1. + g2 - 2. * g * c, 1.5) * .0795775; }
+  void main(){
+    vec2 ndc = gl_FragCoord.xy / res * 2. - 1.;
+    vec3 rd = normalize(-cz + cx * ndc.x * tanH * aspect + cy * ndc.y * tanH);
+    vec2 tt = hitSphere(cam, rd, bound);
+    if (tt.y < 0. || tt.x > tt.y) { o = vec4(0); return; }
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+    float t = max(tt.x, 0.), T = 1., ds = .032;
+    t += ds * ign;
+    float cosT = dot(rd, sun);
+    vec3 S = vec3(0);
+    for (int i = 0; i < 180; i++) {
+      if (t > tt.y || T < .012) break;
+      vec3 p = cam + rd * t;
+      float d = field(p);
+      if (d > .36) { t += max(d - .3, ds); continue; }
+      float de = dens(p, d, true);
+      if (de > .003) {
+        float sg = de * sigma;
+        float tau = tauTo(p, sun, 6, 1.1);
+        /* a few octaves of multiple scattering: each fainter, less shadowed and less peaky */
+        float ms = 0., a = 1., b = 1., c = 1.;
+        for (int k = 0; k < 3; k++) {
+          float ph = mix(hg(cosT, .72 * c), hg(cosT, -.18 * c), .32);
+          ms += a * exp(-tau * b) * ph; a *= .5; b *= .4; c *= .5;
+        }
+        float pw = mix(1., 1. - exp(-sg * .9), powder);
+        float h = clamp((p.y - baseY) / 1.9, 0., 1.);
+        vec3 amb = mix(gndCol, skyCol, h) * ambK * (.55 + .45 * exp(-tauTo(p, vec3(0, 1, 0), 2, .5)));
+        vec3 L = sunCol * ms * 12.57 * pw + amb;
+        L *= mix(1., (.3 + .7 * h) * .62, gloom);   // storm clouds: a dark, heavy base
+        if (flash.w > 0.) { float fd = length(p - flash.xyz); L += flashCol * flash.w * 2.6 * exp(-fd * 2.2); }
+        float Ts = exp(-sg * ds);
+        S += T * L * (1. - Ts);
+        T *= Ts;
+      }
+      t += ds;
+    }
+    float A = 1. - T;
+    if (A < .002) { o = vec4(0); return; }
+    vec3 col = S / A;
+    col = 1. - exp(-col * 1.15);
+    o = vec4(pow(col, vec3(1. / 1.1)) * A, A);
+  }`),
+  /* the half-size cloud, laid over the room */
+  comp: prog(`void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}`,
+    `uniform sampler2D img;uniform vec2 res;out vec4 o;void main(){o=texture(img,gl_FragCoord.xy/res);}`),
+  /* the plinth: flat colour, for its faces and its inked edges */
+  flat: prog(`in vec3 pos;uniform mat4 vp;void main(){gl_Position=vp*vec4(pos,1);}`,
+    `uniform vec4 col;out vec4 o;void main(){o=col;}`, ["pos"]),
+  /* the plinth top: sunlit, with the cloud's shadow across it, and the lightning's flash */
+  top: prog(`in vec3 pos;uniform mat4 vp;out vec3 w;void main(){w=pos;gl_Position=vp*vec4(pos,1);}`,
+  CLOUD + `
+  in vec3 w; uniform vec3 sun, sunCol, flashCol; uniform vec4 flash; uniform float wet; out vec4 o;
+  void main(){
+    vec2 tt = hitSphere(w, sun, bound);
+    float T = 1.;
+    if (tt.y > 0.) { float a = max(tt.x, 0.); T = exp(-tauTo(w + sun * a, sun, 14, tt.y - a)); }
+    vec3 c = vec3(.043, .039, .039) + vec3(.91, .886, .84) * sunCol * .085 * max(sun.y, 0.) * T * (1. - wet * .45);
+    if (flash.w > 0.) { vec3 f = flash.xyz - w; c += flashCol * flash.w * .5 / (1. + dot(f, f) * 1.5); }
+    o = vec4(c, 1);
+  }`, ["pos"]),
+  /* rain: short streaks, fading at both ends */
+  rain: prog(`in vec3 pos;in float a;uniform mat4 vp;out float va;void main(){va=a;gl_Position=vp*vec4(pos,1);}`,
+    `in float va;uniform vec3 col;out vec4 o;void main(){o=vec4(col*va,va);}`, ["pos", "a"]),
+  /* lightning: ribbons built on the CPU in screen space, added on */
+  bolt: prog(`in vec2 pos;in vec2 a;out vec2 va;void main(){va=a;gl_Position=vec4(pos,0,1);}`,
+    `in vec2 va;uniform vec3 col;out vec4 o;void main(){float k=(1.-va.x*va.x);o=vec4(col*va.y*k*k,0);}`, ["pos", "a"]),
+}; } catch (e) { console.warn(e); return fail("This graphics card could not build the cloud shaders."); }
+
+let noiseT;
+try { noiseT = bakeNoise(); } catch (e) { console.warn(e); return fail("This graphics card could not hold the cloud's noise."); }
+
+const buffer = (data, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage); return b; };
+const attrib = (loc, b, size, stride = 0, off = 0) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); };
+const emptyVA = gl.createVertexArray();
+
+/* the plinth: a top board over a body, like the ones in the room */
+function box(y0, y1, hw, faces, lines) {
+  const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * hw, b * hw]);
+  const V = (k, y) => [c[k][0], y, c[k][1]];
+  for (let k = 0; k < 4; k++) {
+    const n = (k + 1) % 4;
+    faces.push(...V(k, y0), ...V(n, y0), ...V(n, y1), ...V(k, y0), ...V(n, y1), ...V(k, y1));
+    lines.push(...V(k, y0), ...V(n, y0), ...V(k, y1), ...V(n, y1), ...V(k, y0), ...V(k, y1));
+  }
+}
+const pf = [], pl = [];
+box(PT - 0.14, PT, 1.45, pf, pl);
+box(PT - 4, PT - 0.14, 1.3, pf, pl);
+const plF = gl.createVertexArray(); gl.bindVertexArray(plF); attrib(0, buffer(new Float32Array(pf)), 3);
+const plL = gl.createVertexArray(); gl.bindVertexArray(plL); attrib(0, buffer(new Float32Array(pl)), 3);
+const tq = [-1.45, PT, -1.45, 1.45, PT, -1.45, 1.45, PT, 1.45, -1.45, PT, -1.45, 1.45, PT, 1.45, -1.45, PT, 1.45];
+const topVA = gl.createVertexArray(); gl.bindVertexArray(topVA); attrib(0, buffer(new Float32Array(tq)), 3);
+
+const DROPS = 1400;
+const drops = new Float32Array(DROPS * 4);      // x, y, z, speed
+const rainV = new Float32Array(DROPS * 2 * 4);   // two ends: x, y, z, alpha
+const rainB = buffer(rainV, gl.DYNAMIC_DRAW);
+const rainVA = gl.createVertexArray(); gl.bindVertexArray(rainVA); attrib(0, rainB, 3, 16, 0); attrib(1, rainB, 1, 16, 12);
+
+const boltV = new Float32Array(6 * 4 * 600);
+const boltB = buffer(boltV, gl.DYNAMIC_DRAW);
+const boltVA = gl.createVertexArray(); gl.bindVertexArray(boltVA); attrib(0, boltB, 2, 16, 0); attrib(1, boltB, 2, 16, 8);
+gl.bindVertexArray(null);
+
+/* the cloud's offscreen image, at a fraction of the screen's resolution */
+const fbo = gl.createFramebuffer(), img = gl.createTexture();
+let scale = 0.5, fw = 1, fh = 1;
+function sizeFbo() {
+  fw = Math.max(1, Math.round(cv.width * scale)); fh = Math.max(1, Math.round(cv.height * scale));
+  gl.bindTexture(gl.TEXTURE_2D, img);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, img, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+/* ---------- the cloud's shape ----------
+   Tiers: 0 the flat-bottomed base, 1 the body, 2 the tower, 3 the anvil.
+   The weather sets how far each tier has grown, and how tall the cloud stands. */
+const WEATHER = [
+  { name: "Fair weather", desc: "A small, flat-bottomed puff on a clear afternoon.", grow: [0.72, 0.3, 0, 0], tall: 0.55, dark: 0, rain: 0 },
+  { name: "Cumulus", desc: "Heaps of cloud rising on warm air. Their tops boil and bloom.", grow: [1, 0.9, 0.45, 0], tall: 0.9, dark: 0, rain: 0 },
+  { name: "Towering", desc: "Congestus. The cloud climbs, and its top turns to cauliflower.", grow: [1, 1, 1, 0], tall: 1.45, dark: 0.08, rain: 0 },
+  { name: "Rain", desc: "The base sags dark and grey, and the rain starts to fall.", grow: [1.06, 1, 1, 0], tall: 1.5, dark: 0.5, rain: 0.55 },
+  { name: "Thunderstorm", desc: "Cumulonimbus. The top spreads into an anvil, and lightning flickers inside.", grow: [1.12, 1.04, 1, 1], tall: 1.7, dark: 0.85, rain: 1 },
+];
+const ctl = { weather: 1, wind: 0.6, detail: 1, sun: 0.45 };
+const live = { grow: [...WEATHER[1].grow], tall: WEATHER[1].tall, dark: 0, rain: 0 };
+let blobs = [], puffs = [], seed = 1 + Math.floor(Math.random() * 1e6);
+
+function newCloud() {
+  const R = rng(seed++), out = [];
+  const add = (tier, x, hy, z, r, sq = 1) => out.push({ tier, x, hy, z, r, sq, ph: R() * 6.28 });
+  const nBase = 6 + Math.floor(R() * 3), rot = R() * 6.28;
+  for (let i = 0; i < nBase; i++) {
+    const a = rot + i / nBase * 6.28 + (R() - 0.5) * 0.5, d = 0.55 + R() * 0.45;
+    add(0, Math.cos(a) * d * 1.05, 0, Math.sin(a) * d * 0.7, 0.36 + R() * 0.16);
+  }
+  add(0, (R() - 0.5) * 0.2, 0, (R() - 0.5) * 0.2, 0.55);
+  for (let i = 0; i < 4; i++) { const a = R() * 6.28, d = R() * 0.5; add(1, Math.cos(a) * d, 0.5 + R() * 0.3, Math.sin(a) * d * 0.7, 0.38 + R() * 0.12); }
+  for (let i = 0; i < 3; i++) { const a = R() * 6.28, d = R() * 0.3; add(2, Math.cos(a) * d, 0.95 + R() * 0.3, Math.sin(a) * d * 0.7, 0.32 + R() * 0.1); }
+  const na = 6, ar = R() * 6.28;
+  for (let i = 0; i < na; i++) { const a = ar + i / na * 6.28, d = 0.7 + R() * 0.45; add(3, Math.cos(a) * d * 1.2, 1.45 + R() * 0.08, Math.sin(a) * d * 0.8, 0.5 + R() * 0.12, 2.6); }
+  add(3, 0.25, 1.42, 0, 0.6, 2.4);
+  blobs = out; puffs = [];
+}
+
+const bA = new Float32Array(MAXB * 4), bS = new Float32Array(MAXB);
+let nb = 0, bound = [0, 0, 0, 1], cloudTop = 1, active = [];
+function packBlobs(t) {
+  nb = 0; active = [];
+  const put = (x, y, z, r, sq) => {
+    if (r < 0.03 || nb >= MAXB) return;
+    bA.set([x, y, z, r], nb * 4); bS[nb] = sq; nb++; active.push({ x, y, z, r, sq });
+  };
+  for (const b of blobs) {
+    const g = live.grow[b.tier];
+    if (g <= 0.02) continue;
+    const r = b.r * g * (1 + 0.035 * Math.sin(t * 0.35 + b.ph));
+    const y = b.tier === 0 ? BASE + r * 0.5 : BASE + 0.15 + b.hy * live.tall + 0.03 * Math.sin(t * 0.27 + b.ph * 2);
+    put(b.x * (b.tier === 0 ? 0.75 + 0.25 * g : 1), y, b.z, r, b.sq);
+  }
+  for (const p of puffs) {
+    const k = Math.min(1, (t - p.born) / 1.8), e = 1 - (1 - k) ** 3;
+    put(p.x, p.y + e * 0.12, p.z, p.r * e, 1);
+  }
+  /* bounding sphere around everything, with room for the noise's soft edge */
+  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const b of active) {
+    const ry = b.r / b.sq;
+    lo = [Math.min(lo[0], b.x - b.r), Math.min(lo[1], b.y - ry), Math.min(lo[2], b.z - b.r)];
+    hi = [Math.max(hi[0], b.x + b.r), Math.max(hi[1], b.y + ry), Math.max(hi[2], b.z + b.r)];
+  }
+  const c = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+  let rad = 0;
+  for (const b of active) rad = Math.max(rad, Math.hypot(b.x - c[0], b.y - c[1], b.z - c[2]) + b.r);
+  bound = [c[0], c[1], c[2], rad + 0.4];
+  cloudTop = hi[1];
+}
+
+/* ---------- camera ---------- */
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (a) => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
+const FOV = 0.62;
+let theta = 0.55, phi = 0.2, zoom = 1, aspect = 1, ty = 0, eye, basis, vp;
+function camera() {
+  const span = cloudTop + 0.45 - PT;                       // plinth top to cloud top, framed
+  const want = PT + span * 0.5 - 0.1;
+  ty += (want - ty) * 0.04;
+  const dist = (span * 0.5 + 0.9) / Math.tan(FOV / 2) * Math.max(1, 1.1 / aspect) * zoom;
+  const target = [0, ty, 0];
+  eye = [dist * Math.cos(phi) * Math.sin(theta), ty + dist * Math.sin(phi), dist * Math.cos(phi) * Math.cos(theta)];
+  const z = unit(sub(eye, target)), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
+  basis = { x, y, z };
+  const V = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  const f = 1 / Math.tan(FOV / 2), n = 0.1, fa = 80;
+  const Pm = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
+  vp = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += Pm[k * 4 + r] * V[c * 4 + k]; vp[c * 4 + r] = s; }
+}
+function ray(e) {
+  const t = Math.tan(FOV / 2), nx = (e.clientX / innerWidth * 2 - 1) * t * aspect, ny = (1 - e.clientY / innerHeight * 2) * t;
+  return unit([0, 1, 2].map((k) => -basis.z[k] + basis.x[k] * nx + basis.y[k] * ny));
+}
+/** Where the pointer's ray first meets the cloud's blobs, if it does */
+function cloudAt(e) {
+  const d = ray(e);
+  let best = null, bt = 1e9;
+  for (const b of active) {
+    const oc = sub(eye, [b.x, b.y, b.z]), q = [oc[0], oc[1] * b.sq, oc[2]], dd = [d[0], d[1] * b.sq, d[2]];
+    const A = dot(dd, dd), B = dot(q, dd), C = dot(q, q) - (b.r * 0.95) ** 2, h = B * B - A * C;
+    if (h < 0) continue;
+    const t = (-B - Math.sqrt(h)) / A;
+    if (t > 0 && t < bt) { bt = t; best = b; }
+  }
+  if (!best) return null;
+  const p = [eye[0] + d[0] * bt, eye[1] + d[1] * bt, eye[2] + d[2] * bt];
+  const n = unit(sub(p, [best.x, best.y, best.z]));
+  return { p, n };
+}
+function project(p) {
+  const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12], y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+  const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+  return [x / w, y / w];
+}
+function setup() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(innerWidth * dpr)); cv.height = Math.max(1, Math.round(innerHeight * dpr));
+  aspect = innerWidth / innerHeight;
+  sizeFbo(); camera();
+}
+
+/* ---------- puffs, rain and lightning ---------- */
+let time = 0;
+function puff(at) {
+  if (!at) {
+    const tops = active.filter((b) => b.sq === 1).sort((a, b) => b.y + b.r - a.y - a.r).slice(0, 4);
+    const b = tops[Math.floor(Math.random() * tops.length)], a = Math.random() * 6.28, u = 0.5 + Math.random() * 0.4;
+    const n = [Math.cos(a) * Math.sqrt(1 - u * u), u, Math.sin(a) * Math.sqrt(1 - u * u)];
+    at = { p: [b.x + n[0] * b.r, b.y + n[1] * b.r, b.z + n[2] * b.r], n };
+  }
+  const r = 0.24 + Math.random() * 0.12;
+  puffs.push({ x: at.p[0] + at.n[0] * r * 0.25, y: Math.max(BASE + r * 0.5, at.p[1] + at.n[1] * r * 0.25), z: at.p[2] + at.n[2] * r * 0.25, r, born: time });
+  if (puffs.length > 8) puffs.shift();
+}
+
+function spawnDrop(i, anywhere) {
+  const base = active.filter((b) => b.y < BASE + 0.6);
+  const b = base.length ? base[Math.floor(Math.random() * base.length)] : { x: 0, z: 0, r: 0.6 };
+  const x = b.x + (Math.random() - 0.5) * b.r * 1.5, z = b.z + (Math.random() - 0.5) * b.r * 1.5;
+  const y = anywhere ? PT + Math.random() * (BASE - PT) : BASE + 0.05 - Math.random() * 0.1;
+  drops.set([x, y, z, 3.6 + Math.random() * 1.2], i * 4);
+}
+for (let i = 0; i < DROPS; i++) spawnDrop(i, true);
+let rainN = 0;
+function stepRain(dt) {
+  const want = Math.round(live.rain * DROPS), wx = ctl.wind * 0.35;
+  rainN = want;
+  let k = 0;
+  for (let i = 0; i < rainN; i++) {
+    const o = i * 4;
+    drops[o] += wx * dt; drops[o + 1] -= drops[o + 3] * dt;
+    if (drops[o + 1] < PT || Math.abs(drops[o]) > 1.45 || Math.abs(drops[o + 2]) > 1.45) spawnDrop(i, false);
+    const len = 0.11, x = drops[o], y = drops[o + 1], z = drops[o + 2];
+    const a = 0.22 * Math.min(1, (BASE - y) * 4) * Math.min(1, (y - PT) * 10);
+    rainV.set([x, y, z, a, x - wx * len / 4, y + len, z, 0], k); k += 8;
+  }
+}
+
+const flashCol = [0.72, 0.78, 1];
+let bolt = null, nextBolt = 3;
+function zap() {
+  const base = active.filter((b) => b.y < BASE + 0.6 && b.sq === 1);
+  const b = base[Math.floor(Math.random() * base.length)] || { x: 0, z: 0 };
+  const top = [b.x + (Math.random() - 0.5) * 0.4, BASE + 0.15, b.z + (Math.random() - 0.5) * 0.3];
+  const end = [Math.max(-1.25, Math.min(1.25, top[0] + (Math.random() - 0.5) * 1.2)), PT, Math.max(-1.25, Math.min(1.25, top[2] + (Math.random() - 0.5) * 1.2))];
+  /* midpoint displacement: a jagged main channel, then a few forks */
+  const jag = (a, c, rough, lev) => {
+    let pts = [a, c];
+    for (let l = 0; l < lev; l++) {
+      const nx = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i - 1], q = pts[i], L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) * rough;
+        nx.push([(p[0] + q[0]) / 2 + (Math.random() - 0.5) * L, (p[1] + q[1]) / 2 + (Math.random() - 0.5) * L * 0.3, (p[2] + q[2]) / 2 + (Math.random() - 0.5) * L], q);
+      }
+      pts = nx;
+    }
+    return pts;
+  };
+  const main = jag(top, end, 0.5, 6), paths = [{ pts: main, w: 1 }];
+  for (let f = 0; f < 3; f++) {
+    const i = 6 + Math.floor(Math.random() * (main.length * 0.6)), s = main[i];
+    const len = 0.3 + Math.random() * 0.5;
+    const e = [s[0] + (Math.random() - 0.5) * len * 1.6, Math.max(PT + 0.05, s[1] - len), s[2] + (Math.random() - 0.5) * len * 1.6];
+    paths.push({ pts: jag(s, e, 0.55, 4), w: 0.45 });
+  }
+  /* WCAG: no more than three flashes a second */
+  const pulses = calmMotion ? [[0, 0.5]] : [[0, 1], [0.24, 0.65], [0.5, 0.85]];
+  bolt = { paths, born: time, pulses, glow: [top[0], top[1] + 0.25, top[2]] };
+}
+function boltLevel() {
+  if (!bolt) return 0;
+  const a = time - bolt.born;
+  let v = 0;
+  for (const [t0, k] of bolt.pulses) { const d = a - t0; if (d >= 0) v = Math.max(v, k * Math.exp(-d * 9)); }
+  if (a > 1.3) bolt = null;
+  return v;
+}
+function buildBolt(level) {
+  let k = 0;
+  const W = cv.width, H = cv.height;
+  const ribbon = (pts, wpx, alpha) => {
+    const s = pts.map(project);
+    for (let i = 1; i < s.length && k + 24 <= boltV.length; i++) {
+      const a = s[i - 1], b = s[i];
+      let dx = (b[0] - a[0]) * W, dy = (b[1] - a[1]) * H;
+      const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+      const ox = -dy * wpx / W, oy = dx * wpx / H;
+      const al = alpha * (1 - i / s.length * 0.35);
+      const v = [a[0] + ox, a[1] + oy, -1, al, a[0] - ox, a[1] - oy, 1, al, b[0] + ox, b[1] + oy, -1, al,
+                 a[0] - ox, a[1] - oy, 1, al, b[0] - ox, b[1] - oy, 1, al, b[0] + ox, b[1] + oy, -1, al];
+      boltV.set(v, k); k += 24;
+    }
+  };
+  const px = Math.min(W, H) / 700;
+  for (const p of bolt.paths) {
+    ribbon(p.pts, 22 * px * p.w, 0.25 * level);
+    ribbon(p.pts, 2.4 * px * Math.max(0.6, p.w), 1.4 * level * p.w);
+  }
+  return k / 4;
+}
+
+/* ---------- controls ---------- */
+const name = document.getElementById("name"), desc = document.getElementById("desc");
+[["k-weather", "weather"], ["k-wind", "wind"], ["k-detail", "detail"], ["k-sun", "sun"]].forEach(([id, k]) => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => {
+    ctl[k] = +el.value;
+    if (k === "weather") { name.textContent = WEATHER[ctl.weather].name; desc.textContent = WEATHER[ctl.weather].desc; nextBolt = time + 1.5; }
+  });
+});
+document.getElementById("b-puff").addEventListener("click", () => puff());
+document.getElementById("b-bolt").addEventListener("click", zap);
+document.getElementById("b-new").addEventListener("click", newCloud);
+
+let down = null, last = null;
+cv.addEventListener("pointerdown", (e) => {
+  cv.setPointerCapture(e.pointerId);
+  down = { x: e.clientX, y: e.clientY, moved: false }; last = { x: e.clientX, y: e.clientY };
+});
+cv.addEventListener("pointermove", (e) => {
+  if (!down) { cv.classList.toggle("over", !!cloudAt(e)); return; }
+  if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cv.classList.add("turning"); }
+  if (down.moved) {
+    theta -= (e.clientX - last.x) * 0.006;
+    phi = Math.max(-0.05, Math.min(1.3, phi + (e.clientY - last.y) * 0.005));
+    last = { x: e.clientX, y: e.clientY };
+  }
+});
+const end = (e) => {
+  if (down && !down.moved && e.type === "pointerup") { const at = cloudAt(e); if (at) puff(at); }
+  down = null; cv.classList.remove("turning");
+};
+cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+cv.addEventListener("wheel", (e) => { e.preventDefault(); zoom = Math.max(0.55, Math.min(1.8, zoom * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { parent.postMessage("museum:close", location.origin); return; }
+  const k = e.key.toLowerCase();
+  if (k === "p" || k === " ") { e.preventDefault(); puff(); }
+  else if (k === "l") zap();
+  else if (k === "n") newCloud();
+});
+let rt;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+
+/* ---------- drawing ---------- */
+const use = (Q, un) => {
+  gl.useProgram(Q.p);
+  for (const n in un) {
+    const l = Q.u[n], x = un[n];
+    if (l == null) continue;
+    if (typeof x === "number") gl.uniform1f(l, x);
+    else if (x.length === 16) gl.uniformMatrix4fv(l, false, x);
+    else if (x.length === 4) gl.uniform4fv(l, x);
+    else if (x.length === 3) gl.uniform3fv(l, x);
+    else gl.uniform2fv(l, x);
+  }
+};
+const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+let lastT = performance.now(), slow = 0, checkAt = 1.5, drift = [0, 0, 0], rise = [0, 0, 0];
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  time += dt;
+  const ms = calmMotion ? 0.35 : 1;
+
+  /* weather eases in */
+  const W = WEATHER[ctl.weather], ease = 1 - Math.exp(-dt * 0.9);
+  for (let i = 0; i < 4; i++) live.grow[i] += (W.grow[i] - live.grow[i]) * ease;
+  live.tall += (W.tall - live.tall) * ease; live.dark += (W.dark - live.dark) * ease; live.rain += (W.rain - live.rain) * ease;
+  packBlobs(time * ms);
+  camera();
+
+  /* the noise drifts with the wind and rises with the warm air: the cloud boils */
+  drift = [drift[0] + ctl.wind * 0.07 * dt * ms, drift[1] + 0.022 * dt * ms, drift[2] + ctl.wind * 0.02 * dt * ms];
+  rise = [rise[0] + ctl.wind * 0.1 * dt * ms, rise[1] + 0.06 * dt * ms, rise[2]];
+  stepRain(dt);
+  if (ctl.weather === 4 && !calmMotion && time > nextBolt) { zap(); nextBolt = time + 2.5 + Math.random() * 4; }
+  const fl = boltLevel();
+
+  /* the sun: low and orange, or high and white; storms dim it */
+  const e = ctl.sun, dk = live.dark;
+  const sun = unit([-0.82, e * 1.5 + 0.02, -0.25]);
+  let sunCol = lerp3([1.0, 0.36, 0.12], [1.0, 0.95, 0.88], sstep(0.03, 0.55, e)).map((c) => c * (0.35 + 0.65 * sstep(0, 0.25, e)) * (1 - dk * 0.4) * 2.7);
+  let skyCol = lerp3([0.26, 0.22, 0.32], [0.38, 0.52, 0.74], sstep(0, 0.5, e)).map((c) => c * (1 - dk * 0.55));
+  const gndCol = [0.16, 0.14, 0.12];
+  const cloud = {
+    drift, rise, erode: ctl.detail, sigma: 28 + dk * 26, baseY: BASE, bound,
+    flash: [...(bolt ? bolt.glow : [0, 0, 0]), fl], flashCol,
+  };
+
+  gl.bindVertexArray(null);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, noiseT);
+  const blobsUp = (Q) => { gl.uniform4fv(Q.u.bA, bA); gl.uniform1fv(Q.u.bS, bS); gl.uniform1i(Q.u.nb, nb); gl.uniform1i(Q.u.noiseT, 0); };
+
+  /* 1. the cloud, offscreen */
+  const t0 = performance.now();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, fw, fh);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  use(P.cloud, { ...cloud, res: [fw, fh], cam: eye, cx: basis.x, cy: basis.y, cz: basis.z, tanH: Math.tan(FOV / 2), aspect,
+    sun, sunCol, skyCol, gndCol, powder: 0.8, ambK: 0.42, gloom: live.dark });
+  blobsUp(P.cloud);
+  gl.bindVertexArray(emptyVA); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  /* 2. the room */
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.043, 0.039, 0.039, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+  use(P.flat, { vp, col: [0.043, 0.039, 0.039, 1] }); gl.bindVertexArray(plF); gl.drawArrays(gl.TRIANGLES, 0, pf.length / 3);
+  use(P.top, { ...cloud, vp, sun, sunCol, wet: live.rain }); blobsUp(P.top);
+  gl.bindVertexArray(topVA); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  use(P.flat, { vp, col: [0.91, 0.886, 0.84, 0.55] }); gl.bindVertexArray(plL); gl.drawArrays(gl.LINES, 0, pl.length / 3);
+
+  /* 3. rain and lightning, under the cloud */
+  gl.depthMask(false);
+  if (rainN > 0) {
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindBuffer(gl.ARRAY_BUFFER, rainB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, rainV, 0, rainN * 8);
+    use(P.rain, { vp, col: lerp3([0.55, 0.58, 0.62], [0.9, 0.92, 1], fl) }); gl.bindVertexArray(rainVA); gl.drawArrays(gl.LINES, 0, rainN * 2);
+  }
+  gl.disable(gl.DEPTH_TEST);
+  if (bolt && fl > 0.02) {
+    const n = buildBolt(fl);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindBuffer(gl.ARRAY_BUFFER, boltB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, boltV, 0, n * 4);
+    use(P.bolt, { col: [0.85, 0.88, 1] }); gl.bindVertexArray(boltVA); gl.drawArrays(gl.TRIANGLES, 0, n);
+  }
+
+  /* 4. the cloud over it all */
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, img);
+  use(P.comp, { res: [cv.width, cv.height] }); gl.uniform1i(P.comp.u.img, 1);
+  gl.bindVertexArray(emptyVA); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.activeTexture(gl.TEXTURE0);
+
+  /* keep it smooth: trade resolution for frame time */
+  slow += ((dt > 0.024 ? 1 : dt < 0.0135 ? -1 : 0) - slow) * 0.05;
+  if (time > checkAt) {
+    checkAt = time + 1.2;
+    if (slow > 0.5 && scale > 0.3) { scale = Math.max(0.3, scale * 0.85); sizeFbo(); }
+    else if (slow < -0.5 && scale < 0.62) { scale = Math.min(0.62, scale * 1.1); sizeFbo(); }
+  }
+  void t0;
+  requestAnimationFrame(frame);
+}
+
+newCloud();
+setup();
+cv.focus();
+requestAnimationFrame(frame);
+window.__cumulus = { get scale() { return scale; }, get nb() { return nb; }, zap, puff };
+})();
+</script>
+</body>
+</html>

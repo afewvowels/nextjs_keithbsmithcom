@@ -57,6 +57,7 @@ export default function Museum({ slug }: { slug: string }) {
        It is built (and torn down) as the window crosses it in either direction. */
     const flat = window.matchMedia(FLAT_QUERY);
     let t: number | undefined;
+    let onHash: (() => void) | undefined;
 
     const start = () => {
       if (handle.current || flat.matches) return;
@@ -87,10 +88,21 @@ export default function Museum({ slug }: { slug: string }) {
       /* deep link: /galleries/games-and-mods#weplay walks straight up to the work */
       const i = slotFromHash(g, decodeURIComponent(location.hash.slice(1)));
       if (i >= 0) t = window.setTimeout(() => h.open(i), 350);
+
+      /* and so does changing the hash while the room is up (a link on the page, the back
+         button, or an edited URL). Opening and closing use replaceState, which fires no
+         hashchange, so this never loops. */
+      onHash = () => {
+        const j = slotFromHash(g, decodeURIComponent(location.hash.slice(1)));
+        if (j >= 0) h.open(j);
+      };
+      window.addEventListener("hashchange", onHash);
     };
 
     const stop = () => {
       window.clearTimeout(t);
+      if (onHash) window.removeEventListener("hashchange", onHash);
+      onHash = undefined;
       handle.current?.destroy();
       handle.current = null;
       setFocus(-1);
