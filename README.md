@@ -2,7 +2,7 @@
 
 A small museum of things I've made, at **[keithbsmith.com](https://keithbsmith.com)**.
 
-The site is a line drawing of a gallery you can stand inside. Move the mouse and the room shifts around you. Click a frame or a plinth and the camera walks up to the work while its label slides in beside it. Some works are playable right in the room. The Map button (or the doorway) takes you to the other galleries. On a phone, each gallery becomes a simple scrolling page.
+The site is a line drawing of a gallery you can stand inside. Move the mouse and the room shifts around you. Click a frame or a snowglobe on a plinth and the camera walks up to the work while its label slides in beside it. Some works are playable right in the room. The Map button (or the doorway) takes you to the other galleries. On a phone, each gallery becomes a simple scrolling page.
 
 **Now showing in Gallery 01, Games & Mods:**
 - **WePlay**: 40+ Factorio mods, with ten favourites on display
@@ -36,6 +36,7 @@ npm run dev                        # http://localhost:3000
 | `lib/museum.ts` | **The collection**: galleries, their slots, and the works hung in them |
 | `lib/art.ts` | The line-art plates (small SVG drawings) on the walls |
 | `lib/room.ts` | The 3D room: walls, frames, plinths, lights, camera moves, parallax |
+| `lib/globe.ts` | The snowglobes that stand on the plinths |
 | `components/Museum.tsx` | Mounts the room and adds the header, label panel, map and screening room |
 | `components/Placard.tsx` | The flat phone view of a gallery (also what search engines read) |
 | `app/not-found.tsx` | The 404: an empty plinth with the error standing on it |
@@ -49,7 +50,7 @@ Everything is in `lib/museum.ts`:
 
 1. **Add a work** to `WORKS`: title, catalogue line, medium, label paragraphs, a short `tag` for the wall label, and an `art` plate from `lib/art.ts` (or draw a new one there, on a 100 × 100 SVG canvas).
 2. **Hang it** by putting its id in a gallery's `works` array. Each gallery has 6 wall slots, walking the room clockwise: left near, left far, back left, back right, right far, right near. `null` is a reserved spot.
-3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8).
+3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8). Every plinth carries a snowglobe: a work on a plinth is sealed inside it (its `art` plate, in the middle of the snow), and an empty one says Reserved. Walking up to a globe, or clicking it again, gives it a shake.
 4. **Playable works:** add `play: { src, title, needs }` and put the game in `public/games/<id>/`. Its panel gets a ▶ Play button that opens the screening room. A game can post `"museum:close"` to its parent window to close it on Escape.
 5. **Catalogue works** (like WePlay) add `catalogueList` to list a whole body of work in a wider panel.
 6. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 300 canvas).

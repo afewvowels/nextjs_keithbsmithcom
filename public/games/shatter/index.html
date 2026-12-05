@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shatter</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f6f4ef; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #2a2825;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas.hot { cursor: crosshair; }
+  canvas.drag { cursor: grabbing; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #6e6a62; }
+  .title b { color: #2a2825; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; right: 22px; }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #6e6a62; max-width: 40em; }
+  .picker { position: fixed; top: 14px; right: 14px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .picker button { font: inherit; font-size: 13px; color: #2a2825; background: #fdfcf9; border: 1.5px solid #d6d1c6;
+                   border-radius: 999px; padding: 6px 13px 6px 10px; cursor: pointer; }
+  .picker button i { font-style: normal; display: inline-block; width: 1.35em; color: #a19b90; font-size: 11px; }
+  .picker button:hover:not(:disabled) { border-color: #2a2825; }
+  .picker button:disabled { color: #b5afa4; cursor: default; }
+  .picker button[aria-pressed="true"] { border-color: #a2382a; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #8a857b; text-align: right; }
+  @media (max-width: 640px) {
+    .picker { left: 10px; right: 10px; justify-content: flex-start; top: 40px; }
+    .picker button i { display: none; }
+    .hint { display: none; }
+    .caption { bottom: 14px; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #6e6a62; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A solid form hanging in the air. Click it to break it."></canvas>
+<div class="hud title"><b>Shatter</b> · Voronoi fracture, live</div>
+<div class="picker" role="toolbar" aria-label="Shatter">
+  <button id="b-new" type="button"><i>N</i>New form</button>
+  <button id="b-mend" type="button" disabled><i>M</i>Mend</button>
+  <button id="b-enemy" type="button" aria-pressed="false"><i>E</i>The Enemy</button>
+</div>
+<div class="hud caption"><h1 id="name"></h1><p id="desc"></p></div>
+<div class="hud hint">Click to break · click a piece to break it again · drag to turn</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+
+<script id="engine">
+/* Shatter: fracture engine. Dependency-free.
+   A mesh is { p: [x,y,z, ...], t: [a,b,c,flag, ...] } with welded, shared vertices:
+   closed (watertight) and wound counter-clockwise seen from outside.
+   flag 0 = original outer surface, 1 = fresh fracture face.
+
+   clip()     cuts a closed mesh with a plane, keeps the side behind it and caps the cut,
+              so the result is closed again. Cut points are keyed by edge, so the two
+              triangles beside an edge share them and nothing cracks.
+   voronoi()  carves one cell per seed with the bisector planes to the other seeds,
+              then splits each cell into its connected pieces (an ear cut off on its own). */
+"use strict";
+const Fracture = (() => {
+  const EPS = 1e-7;                     // a vertex this close to a cutting plane counts as beyond it
+
+  /* ---------- plane clip with capping ---------- */
+  function clip(m, nx, ny, nz, w, capFlag = 1) {
+    const P = m.p, T = m.t, nv = P.length / 3;
+    const d = new Float64Array(nv);
+    let anyIn = false, anyOut = false;
+    for (let i = 0; i < nv; i++) {
+      let v = P[3 * i] * nx + P[3 * i + 1] * ny + P[3 * i + 2] * nz - w;
+      if (v > -EPS && v < EPS) v = EPS;               // on the plane counts as outside
+      d[i] = v;
+      if (v < 0) anyIn = true; else anyOut = true;
+    }
+    if (!anyOut) return m;
+    if (!anyIn) return null;
+
+    const np = [], nt = [];
+    const remap = new Int32Array(nv).fill(-1);
+    const vid = (i) => {
+      if (remap[i] < 0) { remap[i] = np.length / 3; np.push(P[3 * i], P[3 * i + 1], P[3 * i + 2]); }
+      return remap[i];
+    };
+    const cut = new Map();
+    const ev = (a, b) => {
+      const key = a < b ? a * nv + b : b * nv + a;
+      let r = cut.get(key);
+      if (r === undefined) {
+        const t = d[a] / (d[a] - d[b]);
+        r = np.length / 3;
+        np.push(P[3 * a] + (P[3 * b] - P[3 * a]) * t,
+                P[3 * a + 1] + (P[3 * b + 1] - P[3 * a + 1]) * t,
+                P[3 * a + 2] + (P[3 * b + 2] - P[3 * a + 2]) * t);
+        cut.set(key, r);
+      }
+      return r;
+    };
+    const capNext = new Map();                        // cap boundary: from -> to
+
+    for (let k = 0; k < T.length; k += 4) {
+      let a = T[k], b = T[k + 1], c = T[k + 2]; const f = T[k + 3];
+      const ia = d[a] < 0, ib = d[b] < 0, ic = d[c] < 0;
+      const n = ia + ib + ic;
+      if (n === 3) { nt.push(vid(a), vid(b), vid(c), f); continue; }
+      if (n === 0) continue;
+      if (n === 1) {                                   // rotate so a is the one inside
+        if (ib) [a, b, c] = [b, c, a]; else if (ic) [a, b, c] = [c, a, b];
+        const x = ev(a, b), y = ev(c, a);
+        nt.push(vid(a), x, y, f);
+        capNext.set(y, x);
+      } else {                                         // rotate so c is the one outside
+        if (!ia) [a, b, c] = [b, c, a]; else if (!ib) [a, b, c] = [c, a, b];
+        const x = ev(b, c), y = ev(c, a);
+        const va = vid(a), vb = vid(b);
+        nt.push(va, vb, x, f, va, x, y, f);
+        capNext.set(y, x);
+      }
+    }
+
+    // Chain the cap edges into loops, flatten them onto the plane, triangulate.
+    let ux, uy, uz;                                   // u ⟂ n, v = n × u, so CCW in (u,v) faces +n
+    if (Math.abs(nx) < 0.9) { ux = 0; uy = nz; uz = -ny; } else { ux = -nz; uy = 0; uz = nx; }
+    const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+    const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+    const loops = [], used = new Set();
+    for (const s of capNext.keys()) {
+      if (used.has(s)) continue;
+      const loop = [];
+      let x = s, guard = 0;
+      while (x !== undefined && !used.has(x) && guard++ < 1e6) {
+        used.add(x);
+        loop.push({ i: x, x: np[3 * x] * ux + np[3 * x + 1] * uy + np[3 * x + 2] * uz,
+                          y: np[3 * x] * vx + np[3 * x + 1] * vy + np[3 * x + 2] * vz });
+        x = capNext.get(x);
+      }
+      if (loop.length >= 3) loops.push(loop);
+    }
+    for (const [a, b, c] of triangulate(loops)) nt.push(a, b, c, capFlag);
+    return nt.length ? { p: np, t: nt } : null;
+  }
+
+  /* ---------- polygon-with-holes triangulation (ear clipping, holes bridged in) ---------- */
+  const area2 = (L) => { let s = 0; for (let i = 0, j = L.length - 1; i < L.length; j = i++) s += (L[j].x - L[i].x) * (L[j].y + L[i].y); return s; };
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  function inPoly(pt, L) {
+    let inside = false;
+    for (let i = 0, j = L.length - 1; i < L.length; j = i++) {
+      const a = L[i], b = L[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+  function triangulate(loops) {
+    const outers = [], holes = [];
+    for (const L of loops) {
+      const A = area2(L);                               // area2 > 0 means CCW
+      if (Math.abs(A) < 1e-14) continue;
+      (A > 0 ? outers : holes).push({ L, A: Math.abs(A), holes: [] });
+    }
+    for (const h of holes) {
+      let best = null;
+      for (const o of outers) if ((!best || o.A < best.A) && inPoly(h.L[0], o.L)) best = o;
+      if (best) best.holes.push(h.L);
+    }
+    const tris = [];
+    for (const o of outers) earclip(bridge(o.L.slice(), o.holes), tris);
+    return tris;
+  }
+  function bridge(poly, holes) {
+    if (!holes.length) return poly;
+    const hs = holes.map((L) => {
+      let m = 0; for (let i = 1; i < L.length; i++) if (L[i].x > L[m].x) m = i;
+      return { L, m };
+    }).sort((a, b) => b.L[b.m].x - a.L[a.m].x);
+    for (const { L, m } of hs) {
+      const M = L[m];
+      // nearest edge hit by a ray from M towards +x
+      let bestX = Infinity, pi = -1;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        if ((a.y <= M.y && b.y >= M.y) || (b.y <= M.y && a.y >= M.y)) {
+          const x = a.y === b.y ? Math.max(a.x, b.x) : a.x + (M.y - a.y) * (b.x - a.x) / (b.y - a.y);
+          if (x >= M.x - 1e-12 && x < bestX) { bestX = x; pi = a.x > b.x ? i : (i + 1) % poly.length; }
+        }
+      }
+      if (pi < 0) continue;                              // hole outside? leave it
+      // a vertex inside triangle (M, hit, P) blocks the view: take the one closest in angle
+      const P0 = poly[pi], I = { x: bestX, y: M.y };
+      let tanMin = Infinity;
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i];
+        if (p === P0 || p.x < M.x) continue;
+        if (pointInTri(p, M, I, P0) || pointInTri(p, M, P0, I)) {
+          const tan = Math.abs(M.y - p.y) / Math.max(p.x - M.x, 1e-15);
+          if (tan < tanMin || (tan === tanMin && p.x > poly[pi].x)) { tanMin = tan; pi = i; }
+        }
+      }
+      const P = poly[pi];
+      const ring = [];
+      for (let k = 0; k <= L.length; k++) ring.push(L[(m + k) % L.length]);   // M ... back to M
+      poly.splice(pi + 1, 0, ...ring, P);
+    }
+    return poly;
+  }
+  function pointInTri(p, a, b, c) {
+    return cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
+  }
+  function earclip(poly, out) {
+    const pts = poly.slice();
+    let guard = 0;
+    while (pts.length > 3 && guard++ < 100000) {
+      const n = pts.length;
+      let clipped = false, bestI = -1, bestC = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const a = pts[(i + n - 1) % n], b = pts[i], c = pts[(i + 1) % n];
+        // A bridge leaves copies of the same vertex in the ring. Where two copies meet, or a
+        // vertex sits between two copies of one point (a spike), drop it with no triangle:
+        // a triangle with a repeated corner would use an edge twice and open a crack later.
+        if (a.i === b.i || b.i === c.i) { pts.splice(i, 1); clipped = true; break; }
+        if (a.i === c.i) { pts.splice(i, 1); pts.splice(i % pts.length, 1); clipped = true; break; }
+        const cr = cross(a, b, c);
+        if (cr > bestC) { bestC = cr; bestI = i; }
+        if (Math.abs(cr) < 1e-18) {                     // collinear or spike: degenerate, drop it
+          out.push([a.i, b.i, c.i]); pts.splice(i, 1); clipped = true; break;
+        }
+        if (cr < 0) continue;                           // reflex
+        let ok = true;
+        for (let j = 0; j < n && ok; j++) {
+          const p = pts[j];
+          if (p === a || p === b || p === c) continue;
+          if ((p.x === a.x && p.y === a.y) || (p.x === b.x && p.y === b.y) || (p.x === c.x && p.y === c.y)) continue;
+          const pa = pts[(j + n - 1) % n], pc = pts[(j + 1) % n];
+          if (cross(pa, p, pc) > 0) continue;           // only reflex points can sit in an ear
+          if (pointInTri(p, a, b, c)) ok = false;
+        }
+        if (ok) { out.push([a.i, b.i, c.i]); pts.splice(i, 1); clipped = true; break; }
+      }
+      if (!clipped) {
+        // Stuck (it happens round bridge vertices that appear twice): split the ring along a
+        // clean diagonal and clip the halves. Only if there is none, take the most convex corner.
+        const parts = split(pts);
+        if (parts) { earclip(parts[0], out); earclip(parts[1], out); return; }
+        const i = bestI, a = pts[(i + n - 1) % n], b = pts[i], c = pts[(i + 1) % n];
+        out.push([a.i, b.i, c.i]); pts.splice(i, 1);
+      }
+    }
+    if (pts.length === 3 && pts[0].i !== pts[1].i && pts[1].i !== pts[2].i && pts[0].i !== pts[2].i) out.push([pts[0].i, pts[1].i, pts[2].i]);
+  }
+
+  function split(pts) {
+    const n = pts.length;
+    const same = (p, q) => p.i === q.i || (p.x === q.x && p.y === q.y);
+    const inside = (k, b) => {                          // is b inside the corner at pts[k]?
+      const a = pts[k], pv = pts[(k + n - 1) % n], nx = pts[(k + 1) % n];
+      return cross(pv, a, nx) >= 0 ? cross(a, nx, b) > 0 && cross(pv, a, b) > 0 : cross(a, nx, b) > 0 || cross(pv, a, b) > 0;
+    };
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const a = pts[i], b = pts[j];
+      if (same(a, b) || !inside(i, b) || !inside(j, a)) continue;
+      let ok = true;
+      for (let k = 0; k < n && ok; k++) {
+        const p = pts[k], q = pts[(k + 1) % n];
+        if (same(p, a) || same(p, b) || same(q, a) || same(q, b)) continue;
+        if (cross(a, b, p) * cross(a, b, q) < 0 && cross(p, q, a) * cross(p, q, b) < 0) ok = false;
+      }
+      if (ok && inPoly({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, pts)) return [pts.slice(i, j + 1), pts.slice(j).concat(pts.slice(0, i + 1))];
+    }
+    return null;
+  }
+
+  /* ---------- helpers ---------- */
+  function components(m) {
+    const nv = m.p.length / 3, par = new Int32Array(nv);
+    for (let i = 0; i < nv; i++) par[i] = i;
+    const f = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    const T = m.t;
+    for (let k = 0; k < T.length; k += 4) { par[f(T[k])] = f(T[k + 1]); par[f(T[k + 1])] = f(T[k + 2]); }
+    const groups = new Map();
+    for (let k = 0; k < T.length; k += 4) {
+      const r = f(T[k]);
+      let g = groups.get(r);
+      if (!g) { g = { p: [], t: [], map: new Map() }; groups.set(r, g); }
+      for (let q = 0; q < 3; q++) {
+        const v = T[k + q];
+        let j = g.map.get(v);
+        if (j === undefined) { j = g.p.length / 3; g.map.set(v, j); g.p.push(m.p[3 * v], m.p[3 * v + 1], m.p[3 * v + 2]); }
+        g.t.push(j);
+      }
+      g.t.push(T[k + 3]);
+    }
+    return [...groups.values()].map((g) => ({ p: g.p, t: g.t }));
+  }
+  function volume(m) {
+    const P = m.p, T = m.t; let v = 0;
+    for (let k = 0; k < T.length; k += 4) {
+      const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+      v += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1])
+         - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c])
+         + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+    }
+    return v / 6;
+  }
+  function centroid(m) {                               // volume centroid
+    const P = m.p, T = m.t; let V = 0, cx = 0, cy = 0, cz = 0;
+    for (let k = 0; k < T.length; k += 4) {
+      const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+      const v = (P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1])
+               - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c])
+               + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c])) / 6;
+      V += v; cx += v * (P[a] + P[b] + P[c]) / 4; cy += v * (P[a + 1] + P[b + 1] + P[c + 1]) / 4; cz += v * (P[a + 2] + P[b + 2] + P[c + 2]) / 4;
+    }
+    return Math.abs(V) > 1e-15 ? [cx / V, cy / V, cz / V, V] : [P[0], P[1], P[2], 0];
+  }
+  function bounds(m) {
+    const P = m.p, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let q = 0; q < 3; q++) { lo[q] = Math.min(lo[q], P[i + q]); hi[q] = Math.max(hi[q], P[i + q]); }
+    return { lo, hi };
+  }
+  // Ray hit (Möller–Trumbore): nearest t > 0, or null.
+  function raycast(m, o, dir) {
+    const P = m.p, T = m.t; let best = null;
+    for (let k = 0; k < T.length; k += 4) {
+      const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+      const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+      const e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const h = [dir[1] * e2[2] - dir[2] * e2[1], dir[2] * e2[0] - dir[0] * e2[2], dir[0] * e2[1] - dir[1] * e2[0]];
+      const det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+      if (Math.abs(det) < 1e-14) continue;
+      const inv = 1 / det, s = [o[0] - P[a], o[1] - P[a + 1], o[2] - P[a + 2]];
+      const u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) * inv; if (u < 0 || u > 1) continue;
+      const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+      const v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * inv; if (v < 0 || u + v > 1) continue;
+      const t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+      if (t > 1e-9 && (!best || t < best.t)) best = { t, tri: k / 4 };
+    }
+    return best;
+  }
+  function inside(m, pt) {                             // crossing parity along a skewed ray
+    const dir = [0.5773, 0.5774, 0.5776], P = m.p, T = m.t; let n = 0;
+    for (let k = 0; k < T.length; k += 4) {
+      const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+      const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+      const e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const h = [dir[1] * e2[2] - dir[2] * e2[1], dir[2] * e2[0] - dir[0] * e2[2], dir[0] * e2[1] - dir[1] * e2[0]];
+      const det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+      if (Math.abs(det) < 1e-14) continue;
+      const inv = 1 / det, s = [pt[0] - P[a], pt[1] - P[a + 1], pt[2] - P[a + 2]];
+      const u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) * inv; if (u < 0 || u > 1) continue;
+      const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+      const v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * inv; if (v < 0 || u + v > 1) continue;
+      if ((e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv > 0) n++;
+    }
+    return (n & 1) === 1;
+  }
+
+  /* ---------- Voronoi fracture ---------- */
+  function voronoi(mesh, seeds, minVolume = 0) {
+    const out = [];
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i];
+      const others = [];
+      for (let j = 0; j < seeds.length; j++) if (j !== i) {
+        const o = seeds[j], dx = o[0] - s[0], dy = o[1] - s[1], dz = o[2] - s[2];
+        const dd = Math.hypot(dx, dy, dz);
+        if (dd > 1e-9) others.push({ o, dd, dx, dy, dz });
+      }
+      others.sort((a, b) => a.dd - b.dd);
+      let m = mesh, R = reach(mesh, s);
+      for (const q of others) {
+        if (q.dd / 2 > R) break;                         // no vertex is far enough to be cut
+        const nx = q.dx / q.dd, ny = q.dy / q.dd, nz = q.dz / q.dd;
+        const w = nx * (s[0] + q.o[0]) / 2 + ny * (s[1] + q.o[1]) / 2 + nz * (s[2] + q.o[2]) / 2;
+        const c = clip(m, nx, ny, nz, w);
+        if (!c) { m = null; break; }
+        if (c !== m) { m = c; R = reach(m, s); }
+      }
+      if (m) for (const piece of components(m)) if (volume(piece) > minVolume) out.push(piece);
+    }
+    return out;
+  }
+  function reach(m, s) {
+    let r = 0; const P = m.p;
+    for (let i = 0; i < P.length; i += 3) r = Math.max(r, (P[i] - s[0]) ** 2 + (P[i + 1] - s[1]) ** 2 + (P[i + 2] - s[2]) ** 2);
+    return Math.sqrt(r);
+  }
+
+  /* ---------- random polyhedra: the solid inside N planes ---------- */
+  function polyhedron(faces, rnd = Math.random) {
+    // Fibonacci directions, jittered and turned at random, each plane pushed in or out a little,
+    // the whole thing stretched a touch: no two faces come out the same shape.
+    const ga = Math.PI * (3 - Math.sqrt(5)), rot = randomRotation(rnd);
+    const jitter = 0.9 / Math.sqrt(faces);
+    const stretch = [0.8 + rnd() * 0.45, 0.8 + rnd() * 0.45, 0.8 + rnd() * 0.45];
+    const planes = [];
+    for (let k = 0; k < faces; k++) {
+      const y = 1 - (2 * k + 1) / faces, r = Math.sqrt(1 - y * y), th = ga * k;
+      let n = [Math.cos(th) * r + (rnd() - 0.5) * jitter, y + (rnd() - 0.5) * jitter, Math.sin(th) * r + (rnd() - 0.5) * jitter];
+      n = mulMat(rot, n);
+      n = [n[0] / stretch[0], n[1] / stretch[1], n[2] / stretch[2]];
+      const l = Math.hypot(n[0], n[1], n[2]);
+      planes.push([n[0] / l, n[1] / l, n[2] / l, 0.82 + rnd() * 0.3]);
+    }
+    return fromPlanes(planes);
+  }
+  // Each plane's face: a big square on the plane, cut down by every other plane.
+  function fromPlanes(planes) {
+    const p = [], t = [], cell = new Map(), TOL = 1e-6;
+    faceCount = 0;
+    const weld = (x, y, z) => {
+      const cx = Math.round(x / TOL / 4), cy = Math.round(y / TOL / 4), cz = Math.round(z / TOL / 4);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+        const list = cell.get((cx + a) + "," + (cy + b) + "," + (cz + c));
+        if (list) for (const i of list) if (Math.abs(p[3 * i] - x) < TOL && Math.abs(p[3 * i + 1] - y) < TOL && Math.abs(p[3 * i + 2] - z) < TOL) return i;
+      }
+      const i = p.length / 3; p.push(x, y, z);
+      const key = cx + "," + cy + "," + cz; (cell.get(key) || cell.set(key, []).get(key)).push(i);
+      return i;
+    };
+    for (let i = 0; i < planes.length; i++) {
+      const [nx, ny, nz, w] = planes[i];
+      let ux, uy, uz;
+      if (Math.abs(nx) < 0.9) { ux = 0; uy = nz; uz = -ny; } else { ux = -nz; uy = 0; uz = nx; }
+      const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+      const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+      const S = 10, ox = nx * w, oy = ny * w, oz = nz * w;
+      let poly = [[-S, -S], [S, -S], [S, S], [-S, S]].map(([a, b]) => [ox + ux * a + vx * b, oy + uy * a + vy * b, oz + uz * a + vz * b]);
+      for (let j = 0; j < planes.length && poly.length; j++) {
+        if (j === i) continue;
+        const [mx, my, mz, mw] = planes[j], out = [];
+        for (let k = 0; k < poly.length; k++) {
+          const A = poly[k], B = poly[(k + 1) % poly.length];
+          const da = A[0] * mx + A[1] * my + A[2] * mz - mw, db = B[0] * mx + B[1] * my + B[2] * mz - mw;
+          if (da <= 0) out.push(A);
+          if ((da < 0) !== (db < 0) && da !== db) { const s = da / (da - db); out.push([A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, A[2] + (B[2] - A[2]) * s]); }
+        }
+        poly = out;
+      }
+      const ids = [];
+      for (const q of poly) { const id = weld(q[0], q[1], q[2]); if (ids[ids.length - 1] !== id) ids.push(id); }
+      while (ids.length > 1 && ids[0] === ids[ids.length - 1]) ids.pop();
+      for (let k = 1; k + 1 < ids.length; k++) t.push(ids[0], ids[k], ids[k + 1], 0);   // CCW seen along +n
+      if (ids.length >= 3) faceCount++;
+    }
+    return { p, t, faces: faceCount };
+  }
+  let faceCount = 0;
+
+  /* ---------- one break, as the page (or its worker) asks for it ----------
+     job = { p, t, hit:[x,y,z], normal:[x,y,z], count, size }, all in the mesh's own frame.
+     Seeds crowd round the hit (small chips there, big slabs further off) and a few go anywhere.
+     Each piece comes back centred on its own centre of mass, with that centre in c. */
+  function job(j) {
+    const mesh = { p: j.p, t: j.t }, hit = j.hit, n = j.normal, size = j.size, rnd = Math.random;
+    const total = Math.abs(volume(mesh));
+    const seeds = [];
+    const chip = [hit[0] - n[0] * size * 0.05, hit[1] - n[1] * size * 0.05, hit[2] - n[2] * size * 0.05];
+    if (inside(mesh, chip)) seeds.push(chip);
+    const near = Math.round(j.count * 0.6);
+    let tries = 0;
+    while (seeds.length < near && tries++ < 3000) {
+      const z = rnd() * 2 - 1, a = rnd() * Math.PI * 2, s = Math.sqrt(1 - z * z);
+      const r = size * 0.8 * Math.pow(rnd(), 1.5);
+      const q = [hit[0] + Math.cos(a) * s * r, hit[1] + Math.sin(a) * s * r, hit[2] + z * r];
+      if (inside(mesh, q)) seeds.push(q);
+    }
+    const { lo, hi } = bounds(mesh);
+    while (seeds.length < j.count && tries++ < 6000) {
+      const q = [lo[0] + rnd() * (hi[0] - lo[0]), lo[1] + rnd() * (hi[1] - lo[1]), lo[2] + rnd() * (hi[2] - lo[2])];
+      if (inside(mesh, q)) seeds.push(q);
+    }
+    const pieces = seeds.length >= 2 ? voronoi(mesh, seeds, total * 2e-5) : [{ p: Array.from(mesh.p), t: Array.from(mesh.t) }];
+    return pieces.map((pc) => {
+      const c = centroid(pc), p = new Float32Array(pc.p.length);
+      for (let i = 0; i < p.length; i += 3) { p[i] = pc.p[i] - c[0]; p[i + 1] = pc.p[i + 1] - c[1]; p[i + 2] = pc.p[i + 2] - c[2]; }
+      return { p, t: Int32Array.from(pc.t), c: [c[0], c[1], c[2]], v: c[3] };
+    });
+  }
+  function randomRotation(rnd) {                       // uniform random rotation matrix (from a quaternion)
+    const u1 = rnd(), u2 = rnd() * 2 * Math.PI, u3 = rnd() * 2 * Math.PI;
+    const a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
+    const x = a * Math.sin(u2), y = a * Math.cos(u2), z = b * Math.sin(u3), w = b * Math.cos(u3);
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+  const mulMat = (M, v) => [M[0] * v[0] + M[1] * v[1] + M[2] * v[2], M[3] * v[0] + M[4] * v[1] + M[5] * v[2], M[6] * v[0] + M[7] * v[1] + M[8] * v[2]];
+
+  return { clip, voronoi, components, volume, centroid, bounds, raycast, inside, polyhedron, randomRotation, triangulate, job };
+})();
+if (typeof module !== "undefined") module.exports = Fracture;
+</script>
+<script>
+"use strict";
+/* Shatter, a gallery piece for keithbsmith.com.
+   Every break is worked out fresh: Voronoi seeds crowd round the spot you clicked, the form is
+   carved into one closed cell per seed (engine above, run in a Web Worker), and the pieces fall
+   under a small hand-rolled rigid-body step onto the gallery floor. Drawn like the rest of the
+   museum: plaster-white solids, ink outlines found from depth, normals and piece ids, and the
+   fresh fracture faces in one flat colour. No dependencies. */
+(function () {
+  const ENEMY = [{"v":[0.1797,-1.3634,0.2962,0.1641,-1.3244,0.3743,0.0,-1.34,0.3821,0.0,-1.3791,0.3196,-0.1641,-1.3244,0.3743,-0.1797,-1.3634,0.2962,0.3281,-1.34,0.2649,0.2344,-1.3088,0.3743,-0.2344,-1.3088,0.3743,-0.3281,-1.34,0.2649,0.3672,-1.2853,0.2727,0.2656,-1.215,0.4055,-0.2656,-1.215,0.4055,-0.3672,-1.2853,0.2727,0.3516,-1.09,0.3118,0.25,-1.0978,0.429,-0.25,-1.0978,0.429,-0.3516,-1.09,0.3118,0.3125,-0.8322,0.3118,0.2109,-0.84,0.4524,-0.2109,-0.84,0.4524,-0.3125,-0.8322,0.3118,0.2031,-0.5822,0.304,0.4375,-0.5353,0.2727,0.3984,-0.4416,0.4133,0.125,-0.4963,0.554,-0.3984,-0.4416,0.4133,-0.4375,-0.5353,0.2727,-0.2031,-0.5822,0.304,-0.125,-0.4963,0.554,0.6328,-0.4338,0.2805,0.6172,-0.34,0.3665,-0.6172,-0.34,0.3665,-0.6328,-0.4338,0.2805,0.8281,-0.2463,0.1868,0.7266,-0.1916,0.343,-0.7266,-0.1916,0.343,-0.8281,-0.2463,0.1868,0.8594,0.035,0.3352,0.7422,-0.0197,0.3977,-0.7422,-0.0197,0.3977,-0.8594,0.035,0.3352,0.7109,0.0897,0.3665,0.6875,0.0194,0.468,-0.6875,0.0194,0.468,-0.7109,0.0897,0.3665,0.4922,0.2069,0.429,0.4375,0.1522,0.5383,-0.4375,0.1522,0.5383,-0.4922,0.2069,0.429,0.3203,0.3631,0.4758,0.3125,0.2459,0.5774,-0.3125,0.2459,0.5774,-0.3203,0.3631,0.4758,0.1562,0.3241,0.4993,0.2031,0.2225,0.593,-0.2031,0.2225,0.593,-0.1562,0.3241,0.4993,0.0625,0.0975,0.4915,0.1016,0.035,0.5852,-0.1016,0.035,0.5852,-0.0625,0.0975,0.4915,0.0,0.035,0.4837,0.0,-0.0431,0.5618,0.1641,0.0194,0.5149,0.25,0.0741,0.4993,-0.25,0.0741,0.4993,-0.1641,0.0194,0.5149,0.3281,0.0819,0.4837,-0.3281,0.0819,0.4837,0.4297,0.0428,0.4602,-0.4297,0.0428,0.4602,0.6016,-0.0197,0.4055,-0.6016,-0.0197,0.4055,0.6406,-0.0978,0.3899,-0.6406,-0.0978,0.3899,0.625,-0.2072,0.3899,-0.625,-0.2072,0.3899,0.4922,-0.3322,0.4133,-0.4922,-0.3322,0.4133,0.375,-0.3791,0.4446,-0.375,-0.3791,0.4446,0.2031,-0.3009,0.4837,-0.2031,-0.3009,0.4837,0.1641,-0.2541,0.4915,0.0,-0.3478,0.468,-0.1641,-0.2541,0.4915,0.125,-0.09,0.5071,-0.125,-0.09,0.5071,0.0,-0.1838,0.5071,0.1328,-0.1838,0.4993,-0.1328,-0.1838,0.4993,0.0625,-1.2775,0.4368,0.0,-1.2853,0.429,-0.0625,-1.2775,0.4368,0.1172,-1.2306,0.4524,-0.1172,-1.2306,0.4524,0.1094,-1.1134,0.4758,-0.1094,-1.1134,0.4758,0.0781,-0.84,0.4915,0.1172,-1.0822,0.4758,-0.1172,-1.0822,0.4758,-0.0781,-0.84,0.4915,0.0859,-0.6838,0.4837,0.0,-0.7228,0.4837,0.0,-0.84,0.4915,-0.0859,-0.6838,0.4837,0.0,-1.0744,0.4758,0.0,-1.1603,0.4758,0.125,-0.6213,0.4915,0.1328,-0.6213,0.5383,0.0938,-0.6681,0.5227,-0.0938,-0.6681,0.5227,-0.1328,-0.6213,0.5383,-0.125,-0.6213,0.4915,0.1016,-0.5431,0.4837,0.1094,-0.5275,0.5227,-0.1094,-0.5275,0.5227,-0.1016,-0.5431,0.4837,0.0,-0.5353,0.4837,0.0391,-0.5197,0.5227,-0.0391,-0.5197,0.5227,0.0,-0.59,0.4915,0.0,-0.5822,0.5383,0.0,-0.715,0.5227,0.0781,-0.6447,0.5462,0.0,-0.6838,0.5462,-0.0781,-0.6447,0.5462,0.0,-0.5978,0.5696,0.0469,-0.5431,0.554,-0.0469,-0.5431,0.554,0.0938,-0.5509,0.554,-0.0938,-0.5509,0.554,0.1094,-0.6213,0.5696,-0.1094,-0.6213,0.5696,0.1641,-0.6369,0.4524,-0.1641,-0.6369,0.4524,0.1797,-0.7072,0.4524,-0.1797,-0.7072,0.4524,0.2578,-0.7072,0.2962,-0.2578,-0.7072,0.2962,0.2344,-0.6447,0.2962,-0.2344,-0.6447,0.2962,0.0,-1.1681,0.4602,0.0938,-1.1369,0.468,-0.0938,-1.1369,0.468,0.0938,-1.215,0.4524,-0.0938,-1.215,0.4524,0.0469,-1.2619,0.429,-0.0469,-1.2619,0.429,0.0,-1.2697,0.429,0.0469,-1.2463,0.3743,0.0,-1.2541,0.3743,-0.0469,-1.2463,0.3743,0.0938,-1.2072,0.3821,-0.0938,-1.2072,0.3821,0.0938,-1.1447,0.4055,-0.0938,-1.1447,0.4055,0.0,-1.1759,0.3977,0.1875,-0.2384,0.5149,0.1719,-0.1759,0.5227,-0.1875,-0.2384,0.5149,-0.1719,-0.1759,0.5227,0.1797,-0.0978,0.5227,-0.1797,-0.0978,0.5227,0.2109,-0.0197,0.5227,-0.2109,-0.0197,0.5227,0.2266,-0.2853,0.5227,-0.2266,-0.2853,0.5227,0.375,-0.3322,0.4837,-0.375,-0.3322,0.4837,0.4766,-0.2931,0.4602,-0.4766,-0.2931,0.4602,0.5781,-0.1994,0.4212,-0.5781,-0.1994,0.4212,0.5859,-0.1056,0.429,-0.5859,-0.1056,0.429,0.5625,-0.0431,0.4368,-0.5625,-0.0431,0.4368,0.4219,0.0037,0.5149,-0.4219,0.0037,0.5149,0.3359,0.035,0.4993,-0.3359,0.035,0.4993,0.2734,0.0272,0.5149,-0.2734,0.0272,0.5149,0.2344,-0.0353,0.4993,0.2812,0.0037,0.5071,-0.2344,-0.0353,0.4993,-0.2812,0.0037,0.5071,0.3359,0.0116,0.4915,-0.3359,0.0116,0.4915,0.4141,-0.0041,0.4915,-0.4141,-0.0041,0.4915,0.5312,-0.0588,0.4212,-0.5312,-0.0588,0.4212,0.5547,-0.1134,0.4133,-0.5547,-0.1134,0.4133,0.5469,-0.1838,0.4133,-0.5469,-0.1838,0.4133,0.4609,-0.2775,0.4446,-0.4609,-0.2775,0.4446,0.375,-0.3088,0.468,-0.375,-0.3088,0.468,0.2422,-0.2697,0.4993,-0.2422,-0.2697,0.4993,0.2031,-0.2228,0.4915,-0.2031,-0.2228,0.4915,0.1953,-0.0978,0.4993,-0.1953,-0.0978,0.4993,0.1953,-0.1681,0.4915,-0.1953,-0.1681,0.4915,0.1094,0.0662,0.3508,0.0,0.0116,0.343,-0.1094,0.0662,0.3508,0.1953,0.2694,0.3587,-0.1953,0.2694,0.3587,0.3359,0.2928,0.3352,-0.3359,0.2928,0.3352,0.4844,0.16,0.2962,-0.4844,0.16,0.2962,0.6797,0.0584,0.2336,-0.6797,0.0584,0.2336,0.7969,0.0116,0.2024,-0.7969,0.0116,0.2024,0.7734,-0.2306,0.1165,-0.7734,-0.2306,0.1165,0.6016,-0.3947,0.1555,-0.6016,-0.3947,0.1555,0.4375,-0.4884,0.2102,-0.4375,-0.4884,0.2102,0.0,-0.965,0.0618,0.0,-0.8791,0.0227,0.1797,-0.8088,-0.0007,0.125,-0.9338,0.1008,-0.1797,-0.8088,-0.0007,-0.125,-0.9338,0.1008,0.0,-1.1994,0.0852,0.1406,-1.1525,0.1086,-0.1406,-1.1525,0.1086,0.0,-1.3713,0.2024,0.1641,-1.34,0.179,-0.1641,-1.34,0.179,0.3281,-1.3088,0.1399,-0.3281,-1.3088,0.1399,0.2891,-1.1056,0.1243,-0.2891,-1.1056,0.1243,0.25,-0.8947,0.1321,-0.25,-0.8947,0.1321,0.2344,-0.7463,0.1477,-0.2344,-0.7463,0.1477,0.2188,-0.6759,0.1711,0.2109,-0.6213,0.2102,-0.2109,-0.6213,0.2102,-0.2188,-0.6759,0.1711,0.2031,-0.5666,0.2415,-0.2031,-0.5666,0.2415,0.0,-0.3244,-1.0867,0.3359,-0.34,-0.9226,0.3438,-0.5431,-0.7976,0.0,-0.59,-0.9304,-0.3438,-0.5431,-0.7976,-0.3359,-0.34,-0.9226,0.2969,-0.7072,-0.5242,0.0,-0.7775,-0.6101,-0.2969,-0.7072,-0.5242,0.2109,-0.7853,-0.0945,0.0,-0.8556,-0.071,-0.2109,-0.7853,-0.0945,0.7344,-0.4416,-0.1882,0.8516,-0.1603,-0.2039,-0.7344,-0.4416,-0.1882,-0.8516,-0.1603,-0.2039,0.0,0.1678,-1.1101,0.4609,0.0428,-0.9617,-0.4609,0.0428,-0.9617,0.0,0.5037,0.0305,0.4531,0.4569,-0.0242,0.4531,0.535,-0.3288,0.0,0.5897,-0.3367,-0.4531,0.535,-0.3288,-0.4531,0.4569,-0.0242,0.4531,0.4725,-0.6413,0.0,0.5037,-0.8054,-0.4531,0.4725,-0.6413,0.7266,0.0116,0.0774,0.6328,0.0584,0.0227,-0.7266,0.0116,0.0774,-0.6328,0.0584,0.0227,0.7969,0.1678,-0.1335,0.6406,0.3084,-0.2039,-0.7969,0.1678,-0.1335,-0.6406,0.3084,-0.2039,0.7969,0.2225,-0.3757,0.6406,0.3553,-0.4538,-0.7969,0.2225,-0.3757,-0.6406,0.3553,-0.4538,0.7969,0.1444,-0.6179,0.6406,0.285,-0.7038,-0.7969,0.1444,-0.6179,-0.6406,0.285,-0.7038,0.7734,-0.1291,-0.696,0.6172,-0.0666,-0.8445,-0.6172,-0.0666,-0.8445,-0.7734,-0.1291,-0.696,0.4609,0.1287,0.1711,-0.4609,0.1287,0.1711,0.0,0.1756,0.3118,0.8594,-0.0744,-0.3054,-0.8594,-0.0744,-0.3054,0.8203,-0.0666,-0.4617,-0.8203,-0.0666,-0.4617,0.4297,-0.59,-0.4695,0.4062,-0.5666,-0.1101,-0.4297,-0.59,-0.4695,-0.4062,-0.5666,-0.1101,0.5938,-0.5197,-0.4226,-0.5938,-0.5197,-0.4226,0.6406,-0.4025,-0.6882,0.4844,-0.3713,-0.8054,-0.4844,-0.3713,-0.8054,-0.6406,-0.4025,-0.6882,1.0234,0.0819,-0.571,0.8906,0.0116,-0.4929,0.9219,-0.0353,-0.4773,1.0156,0.0194,-0.5476,-0.9219,-0.0353,-0.4773,-0.8906,0.0116,-0.4929,-1.0234,0.0819,-0.571,-1.0156,0.0194,-0.5476,1.1875,0.0428,-0.6492,1.2344,0.1131,-0.6804,-1.1875,0.0428,-0.6492,-1.2344,0.1131,-0.6804,1.2656,-0.1056,-0.6648,1.3516,-0.0744,-0.6804,-1.2656,-0.1056,-0.6648,-1.3516,-0.0744,-0.6804,1.2109,-0.3166,-0.6648,1.2812,-0.34,-0.6882,-1.2109,-0.3166,-0.6648,-1.2812,-0.34,-0.6882,1.0312,-0.4338,-0.5632,1.0391,-0.4963,-0.5867,-1.0312,-0.4338,-0.5632,-1.0391,-0.4963,-0.5867,0.8281,-0.465,-0.3913,0.7734,-0.5353,-0.3835,-0.8281,-0.465,-0.3913,-0.7734,-0.5353,-0.3835,1.0391,-0.3947,-0.6257,0.8828,-0.4181,-0.4695,-0.8828,-0.4181,-0.4695,-1.0391,-0.3947,-0.6257,1.1875,-0.3009,-0.7038,-1.1875,-0.3009,-0.7038,1.2344,-0.1447,-0.7038,-1.2344,-0.1447,-0.7038,1.1719,-0.0353,-0.696,-1.1719,-0.0353,-0.696,1.0234,-0.0509,-0.6179,-1.0234,-0.0509,-0.6179,0.9453,-0.09,-0.5476,-0.9453,-0.09,-0.5476,0.7188,-0.4181,-0.4304,0.7266,-0.3947,-0.3288,-0.7188,-0.4181,-0.4304,-0.7266,-0.3947,-0.3288,0.8438,-0.1056,-0.4695,-0.8438,-0.1056,-0.4695,0.8125,-0.4103,-0.532,-0.8125,-0.4103,-0.532,0.8438,-0.3791,-0.532,0.7188,-0.3556,-0.446,-0.7188,-0.3556,-0.446,-0.8438,-0.3791,-0.532,0.7578,-0.3009,-0.532,0.8203,-0.3088,-0.532,-0.7578,-0.3009,-0.532,-0.8203,-0.3088,-0.532,0.8359,-0.2228,-0.532,0.7969,-0.1916,-0.4695,-0.7969,-0.1916,-0.4695,-0.8359,-0.2228,-0.532,0.8906,-0.1525,-0.5242,-0.8906,-0.1525,-0.5242,0.8906,-0.1603,-0.5788,0.9531,-0.1056,-0.6023,-0.8906,-0.1603,-0.5788,-0.9531,-0.1056,-0.6023,0.8438,-0.2228,-0.5788,-0.8438,-0.2228,-0.5788,0.7656,-0.3009,-0.5788,-0.7656,-0.3009,-0.5788,0.8281,-0.3166,-0.5788,-0.8281,-0.3166,-0.5788,0.8516,-0.3791,-0.5788,-0.8516,-0.3791,-0.5788,0.8125,-0.4103,-0.5788,-0.8125,-0.4103,-0.5788,0.8828,-0.4103,-0.5242,-0.8828,-0.4103,-0.5242,1.0391,-0.0666,-0.6726,-1.0391,-0.0666,-0.6726,1.1875,-0.0509,-0.7429,-1.1875,-0.0509,-0.7429,1.2578,-0.1525,-0.7507,-1.2578,-0.1525,-0.7507,1.2109,-0.3088,-0.7429,-1.2109,-0.3088,-0.7429,1.0469,-0.3947,-0.6804,-1.0469,-0.3947,-0.6804,0.9375,-0.3322,-0.5945,0.8906,-0.2853,-0.5867,-0.9375,-0.3322,-0.5945,-0.8906,-0.2853,-0.5867,1.0,-0.2697,-0.6257,0.9609,-0.2228,-0.6101,-1.0,-0.2697,-0.6257,-0.9609,-0.2228,-0.6101,1.0547,-0.2072,-0.6413,1.0156,-0.1603,-0.6335,-1.0547,-0.2072,-0.6413,-1.0156,-0.1603,-0.6335,1.1094,-0.1838,-0.6492,1.0859,-0.1213,-0.6492,-1.1094,-0.1838,-0.6492,-1.0859,-0.1213,-0.6492,0.7891,-0.5197,-0.5867,1.0391,-0.4806,-0.7507,-0.7891,-0.5197,-0.5867,-1.0391,-0.4806,-0.7507,1.3125,-0.34,-0.7898,-1.3125,-0.34,-0.7898,1.3672,-0.0978,-0.7585,-1.3672,-0.0978,-0.7585,1.25,0.0741,-0.8054,-1.25,0.0741,-0.8054,1.0234,0.0428,-0.7429,-1.0234,0.0428,-0.7429,0.8594,-0.0119,-0.6413,-0.8594,-0.0119,-0.6413,-0.3516,-0.1327,0.4716,0.3516,-0.1327,0.4716],"t":[0,1,2,0,2,3,2,4,5,2,5,3,6,7,1,6,1,0,4,8,9,4,9,5,10,11,7,10,7,6,8,12,13,8,13,9,14,15,11,14,11,10,12,16,17,12,17,13,18,19,15,18,15,14,16,20,21,16,21,17,22,23,24,22,24,25,26,27,28,26,28,29,23,30,31,23,31,24,32,33,27,32,27,26,30,34,35,30,35,31,36,37,33,36,33,32,34,38,39,34,39,35,40,41,37,40,37,36,38,42,43,38,43,39,44,45,41,44,41,40,42,46,47,42,47,43,48,49,45,48,45,44,46,50,51,46,51,47,52,53,49,52,49,48,50,54,55,50,55,51,56,57,53,56,53,52,54,58,59,54,59,55,60,61,57,60,57,56,58,62,63,58,63,59,63,62,61,63,61,60,64,65,55,64,55,59,56,66,67,56,67,60,65,68,51,65,51,55,52,69,66,52,66,56,70,47,51,70,51,68,52,48,71,52,71,69,72,43,47,72,47,70,48,44,73,48,73,71,74,39,43,74,43,72,44,40,75,44,75,73,76,35,39,76,39,74,40,36,77,40,77,75,78,31,35,78,35,76,36,32,79,36,79,77,80,24,31,80,31,78,32,26,81,32,81,79,82,25,24,82,24,80,26,29,83,26,83,81,82,84,85,82,85,25,85,86,83,85,83,29,64,59,63,64,63,87,63,60,67,63,67,88,87,63,89,87,89,90,89,63,88,89,88,91,85,84,90,85,90,89,91,86,85,91,85,89,92,93,2,92,2,1,2,93,94,2,94,4,95,92,1,95,1,7,4,94,96,4,96,8,97,95,7,97,7,11,8,96,98,8,98,12,19,99,100,19,100,15,101,102,20,101,20,16,97,11,15,97,15,100,16,12,98,16,98,101,103,104,105,103,105,99,105,104,106,105,106,102,100,99,105,100,105,107,105,102,101,105,101,107,108,97,100,108,100,107,101,98,108,101,108,107,109,110,111,109,111,103,112,113,114,112,114,106,115,116,110,115,110,109,113,117,118,113,118,114,119,120,116,119,116,115,117,121,119,117,119,118,122,123,120,122,120,119,121,123,122,121,122,119,104,103,111,104,111,124,112,106,104,112,104,124,124,111,125,124,125,126,127,112,124,127,124,126,123,128,129,123,129,120,130,128,123,130,123,121,120,129,131,120,131,116,132,130,121,132,121,117,116,131,133,116,133,110,134,132,117,134,117,113,110,133,125,110,125,111,127,134,113,127,113,112,128,133,131,128,131,129,132,134,128,132,128,130,128,126,125,128,125,133,127,126,128,127,128,134,119,115,25,119,25,85,29,118,119,29,119,85,115,109,25,109,135,25,136,114,29,114,118,29,109,103,137,109,137,135,138,106,114,138,114,136,103,99,19,103,19,137,20,102,106,20,106,138,18,139,137,18,137,19,138,140,21,138,21,20,139,141,135,139,135,137,136,142,140,136,140,138,22,25,135,22,135,141,136,29,28,136,28,142,97,108,143,97,143,144,143,108,98,143,98,145,95,97,144,95,144,146,145,98,96,145,96,147,92,95,146,92,146,148,147,96,94,147,94,149,93,92,148,93,148,150,149,94,93,149,93,150,150,148,151,150,151,152,153,149,150,153,150,152,148,146,154,148,154,151,155,147,149,155,149,153,146,144,156,146,156,154,157,145,147,157,147,155,144,143,158,144,158,156,158,143,145,158,145,157,158,152,151,158,151,156,153,152,158,153,158,157,156,151,154,155,153,157,90,84,159,90,159,160,161,86,91,161,91,162,87,90,160,87,160,163,162,91,88,162,88,164,64,87,163,64,163,165,164,88,67,164,67,166,84,82,167,84,167,159,168,83,86,168,86,161,82,80,169,82,169,167,170,81,83,170,83,168,80,78,171,80,171,169,172,79,81,172,81,170,78,76,173,78,173,171,174,77,79,174,79,172,76,74,175,76,175,173,176,75,77,176,77,174,74,72,177,74,177,175,178,73,75,178,75,176,72,70,179,72,179,177,180,71,73,180,73,178,70,68,181,70,181,179,182,69,71,182,71,180,68,65,183,68,183,181,184,66,69,184,69,182,65,64,165,65,165,183,166,67,66,166,66,184,183,165,185,183,185,186,187,166,184,187,184,188,181,183,186,181,186,189,188,184,182,188,182,190,179,181,189,179,189,191,190,182,180,190,180,192,177,179,191,177,191,193,192,180,178,192,178,194,175,177,193,175,193,195,194,178,176,194,176,196,173,175,195,173,195,197,196,176,174,196,174,198,171,173,197,171,197,199,198,174,172,198,172,200,169,171,199,169,199,201,200,172,170,200,170,202,167,169,201,167,201,203,202,170,168,202,168,204,159,167,203,159,203,205,204,168,161,204,161,206,165,163,207,165,207,185,208,164,166,208,166,187,163,160,209,163,209,207,210,162,164,210,164,208,160,159,205,160,205,209,206,161,162,206,162,210,62,58,211,62,211,212,213,61,62,213,62,212,58,54,214,58,214,211,215,57,61,215,61,213,54,50,216,54,216,214,217,53,57,217,57,215,50,46,218,50,218,216,219,49,53,219,53,217,46,42,220,46,220,218,221,45,49,221,49,219,42,38,222,42,222,220,223,41,45,223,45,221,38,34,224,38,224,222,225,37,41,225,41,223,34,30,226,34,226,224,227,33,37,227,37,225,30,23,228,30,228,226,229,27,33,229,33,227,230,231,232,230,232,233,234,231,230,234,230,235,236,230,233,236,233,237,235,230,236,235,236,238,239,236,237,239,237,240,238,236,239,238,239,241,0,3,239,0,239,240,239,3,5,239,5,241,6,0,240,6,240,242,241,5,9,241,9,243,10,6,242,10,242,244,243,9,13,243,13,245,14,10,244,14,244,246,245,13,17,245,17,247,244,237,233,244,233,246,235,238,245,235,245,247,244,242,240,244,240,237,241,243,245,241,245,238,248,246,233,248,233,232,235,247,249,235,249,234,18,14,246,18,246,248,247,17,21,247,21,249,139,250,251,139,251,141,252,253,140,252,140,142,18,248,250,18,250,139,253,249,21,253,21,140,22,141,251,22,251,254,252,142,28,252,28,255,22,254,228,22,228,23,229,255,28,229,28,27,256,257,258,256,258,259,260,261,256,260,256,259,259,258,262,259,262,263,264,260,259,264,259,263,263,262,265,263,265,266,267,264,263,267,263,266,266,265,232,266,232,231,234,267,266,234,266,231,248,232,265,248,265,250,267,234,249,267,249,253,224,226,268,224,268,269,270,227,225,270,225,271,272,273,257,272,257,256,261,274,272,261,272,256,275,276,277,275,277,278,279,280,275,279,275,278,278,277,281,278,281,282,283,279,278,283,278,282,282,281,273,282,273,272,274,283,282,274,282,272,220,222,284,220,284,285,286,223,221,286,221,287,285,284,288,285,288,289,290,286,287,290,287,291,289,288,292,289,292,293,294,290,291,294,291,295,293,292,296,293,296,297,298,294,295,298,295,299,300,301,297,300,297,296,299,302,303,299,303,298,273,281,297,273,297,301,299,283,274,299,274,302,281,277,293,281,293,297,295,279,283,295,283,299,277,276,289,277,289,293,291,280,279,291,279,295,276,304,285,276,285,289,287,305,280,287,280,291,218,220,285,218,285,304,287,221,219,287,219,305,306,304,276,306,276,275,280,305,306,280,306,275,211,214,216,211,216,218,217,215,213,217,213,219,211,218,304,211,304,306,305,219,213,305,213,306,212,211,306,306,213,212,222,224,269,222,269,284,271,225,223,271,223,286,269,307,288,269,288,284,290,308,271,290,271,286,307,309,292,307,292,288,294,310,308,294,308,290,300,296,292,300,292,309,294,298,303,294,303,310,265,262,311,265,311,312,313,264,267,313,267,314,268,312,311,268,311,315,313,314,270,313,270,316,226,228,312,226,312,268,314,229,227,314,227,270,228,251,250,228,250,312,253,252,229,253,229,314,250,265,312,314,267,253,228,254,251,252,255,229,300,317,318,300,318,301,319,320,303,319,303,302,273,301,318,273,318,257,319,302,274,319,274,261,315,311,318,315,318,317,319,313,316,319,316,320,262,258,318,262,318,311,319,260,264,319,264,313,257,318,258,260,319,261,321,322,323,321,323,324,325,326,327,325,327,328,321,324,329,321,329,330,331,328,327,331,327,332,330,329,333,330,333,334,335,331,332,335,332,336,334,333,337,334,337,338,339,335,336,339,336,340,338,337,341,338,341,342,343,339,340,343,340,344,342,341,345,342,345,346,347,343,344,347,344,348,341,349,350,341,350,345,351,352,343,351,343,347,337,353,349,337,349,341,352,354,339,352,339,343,333,355,353,333,353,337,354,356,335,354,335,339,329,357,355,329,355,333,356,358,331,356,331,335,324,359,357,324,357,329,358,360,328,358,328,331,324,323,361,324,361,359,362,325,328,362,328,360,268,315,363,268,363,364,365,316,270,365,270,366,315,346,345,315,345,363,347,348,316,347,316,365,269,268,364,269,364,307,366,270,271,366,271,308,309,367,323,309,323,322,325,368,310,325,310,326,345,350,369,345,369,363,370,351,347,370,347,365,371,372,363,371,363,369,365,373,374,365,374,370,375,372,371,375,371,376,374,373,377,374,377,378,379,380,372,379,372,375,373,381,382,373,382,377,367,380,379,367,379,383,382,381,368,382,368,384,323,367,383,323,383,361,384,368,325,384,325,362,307,380,367,307,367,309,368,381,308,368,308,310,307,364,372,307,372,380,373,366,308,373,308,381,364,363,372,373,365,366,361,383,385,361,385,386,387,384,362,387,362,388,383,379,389,383,389,385,390,382,384,390,384,387,379,375,391,379,391,389,392,377,382,392,382,390,375,376,393,375,393,391,394,378,377,394,377,392,376,371,395,376,395,393,396,374,378,396,378,394,371,369,397,371,397,395,398,370,374,398,374,396,369,350,399,369,399,397,400,351,370,400,370,398,359,361,386,359,386,401,388,362,360,388,360,402,357,359,401,357,401,403,402,360,358,402,358,404,355,357,403,355,403,405,404,358,356,404,356,406,353,355,405,353,405,407,406,356,354,406,354,408,349,353,407,349,407,409,408,354,352,408,352,410,350,349,409,350,409,399,410,352,351,410,351,400,393,395,411,393,411,412,413,396,394,413,394,414,412,411,415,412,415,416,417,413,414,417,414,418,416,415,419,416,419,420,421,417,418,421,418,422,420,419,423,420,423,424,425,421,422,425,422,426,401,386,420,401,420,424,422,388,402,422,402,426,385,416,420,385,420,386,422,418,387,422,387,388,385,389,412,385,412,416,414,390,387,414,387,418,393,412,389,393,389,391,390,414,394,390,394,392,397,399,395,399,411,395,413,400,396,400,398,396,409,415,411,409,411,399,413,417,410,413,410,400,407,419,415,407,415,409,417,421,408,417,408,410,405,423,419,405,419,407,421,425,406,421,406,408,403,424,423,403,423,405,425,426,404,425,404,406,401,424,403,404,426,402,342,346,427,342,427,428,429,348,344,429,344,430,338,342,428,338,428,431,430,344,340,430,340,432,334,338,431,334,431,433,432,340,336,432,336,434,330,334,433,330,433,435,434,336,332,434,332,436,321,330,435,321,435,437,436,332,327,436,327,438,322,321,437,322,437,439,438,327,326,438,326,440,437,428,427,437,427,439,429,430,438,429,438,440,437,435,431,437,431,428,432,436,438,432,438,430,435,433,431,432,434,436,300,309,322,300,322,439,326,310,303,326,303,440,300,439,427,300,427,317,429,440,303,429,303,320,315,317,427,315,427,346,429,320,316,429,316,348,441,196,198,441,198,200,441,200,202,441,202,204,441,204,206,441,206,210,441,210,208,441,208,187,441,187,188,441,188,190,441,190,192,441,192,194,441,194,196,442,207,209,442,209,205,442,205,203,442,203,201,442,201,199,442,199,197,442,197,195,442,195,193,442,193,191,442,191,189,442,189,186,442,186,185,442,185,207]},{"v":[0.4688,-0.1525,0.4993,0.4375,-0.2306,0.5071,0.5,-0.3009,0.429,0.5625,-0.1525,0.4133,0.5469,-0.34,0.3196,0.625,-0.1525,0.304,0.3516,-0.3634,0.4602,0.3516,-0.4181,0.3587,0.3516,-0.2619,0.5227,0.2734,-0.2306,0.5383,0.2031,-0.3009,0.4837,0.1562,-0.34,0.3899,0.1406,-0.1525,0.4837,0.0781,-0.1525,0.3977,0.2422,-0.1525,0.5383,0.2734,-0.0666,0.5383,0.2031,-0.0041,0.4837,0.1562,0.0428,0.3899,0.3516,0.0584,0.4602,0.3516,0.1209,0.3587,0.3516,-0.0353,0.5227,0.4375,-0.0666,0.5071,0.5,-0.0041,0.429,0.5469,0.0428,0.3196,0.4453,-0.0588,0.5227,0.4766,-0.1525,0.5149,0.3516,-0.0197,0.5462,0.2656,-0.0588,0.5618,0.2266,-0.1525,0.5618,0.2656,-0.2384,0.5618,0.3516,-0.2775,0.5462,0.4453,-0.2384,0.5227,0.3516,-0.1525,0.5696,0.3516,-0.1496,0.3547],"t":[0,1,2,0,2,3,3,2,4,3,4,5,2,6,7,2,7,4,1,8,6,1,6,2,8,9,10,8,10,6,6,10,11,6,11,7,10,12,13,10,13,11,9,14,12,9,12,10,14,15,16,14,16,12,12,16,17,12,17,13,16,18,19,16,19,17,15,20,18,15,18,16,20,21,22,20,22,18,18,22,23,18,23,19,22,3,5,22,5,23,21,0,3,21,3,22,0,21,24,0,24,25,21,20,26,21,26,24,20,15,27,20,27,26,15,14,28,15,28,27,14,9,29,14,29,28,9,8,30,9,30,29,8,1,31,8,31,30,1,0,25,1,25,31,32,31,25,30,31,32,32,29,30,32,28,29,32,27,28,32,26,27,32,24,26,32,25,24,33,5,4,33,4,7,33,7,11,33,11,13,33,13,17,33,17,19,33,19,23,33,23,5]},{"v":[-0.5,-0.3009,0.429,-0.4375,-0.2306,0.5071,-0.4688,-0.1525,0.4993,-0.5625,-0.1525,0.4133,-0.5469,-0.34,0.3196,-0.625,-0.1525,0.304,-0.3516,-0.4181,0.3587,-0.3516,-0.3634,0.4602,-0.3516,-0.2619,0.5227,-0.2031,-0.3009,0.4837,-0.2734,-0.2306,0.5383,-0.1562,-0.34,0.3899,-0.0781,-0.1525,0.3977,-0.1406,-0.1525,0.4837,-0.2422,-0.1525,0.5383,-0.2031,-0.0041,0.4837,-0.2734,-0.0666,0.5383,-0.1562,0.0428,0.3899,-0.3516,0.1209,0.3587,-0.3516,0.0584,0.4602,-0.3516,-0.0353,0.5227,-0.5,-0.0041,0.429,-0.4375,-0.0666,0.5071,-0.5469,0.0428,0.3196,-0.4453,-0.0588,0.5227,-0.4766,-0.1525,0.5149,-0.3516,-0.0197,0.5462,-0.2656,-0.0588,0.5618,-0.2266,-0.1525,0.5618,-0.2656,-0.2384,0.5618,-0.3516,-0.2775,0.5462,-0.4453,-0.2384,0.5227,-0.3516,-0.1525,0.5696,-0.3516,-0.1496,0.3547],"t":[0,1,2,0,2,3,4,0,3,4,3,5,6,7,0,6,0,4,7,8,1,7,1,0,9,10,8,9,8,7,11,9,7,11,7,6,12,13,9,12,9,11,13,14,10,13,10,9,15,16,14,15,14,13,17,15,13,17,13,12,18,19,15,18,15,17,19,20,16,19,16,15,21,22,20,21,20,19,23,21,19,23,19,18,5,3,21,5,21,23,3,2,22,3,22,21,24,22,2,24,2,25,26,20,22,26,22,24,27,16,20,27,20,26,28,14,16,28,16,27,29,10,14,29,14,28,30,8,10,30,10,29,31,1,8,31,8,30,25,2,1,25,1,31,25,31,32,32,31,30,30,29,32,29,28,32,28,27,32,27,26,32,26,24,32,24,25,32,33,6,4,33,4,5,33,5,23,33,23,18,33,18,17,33,17,12,33,12,11,33,11,6]}];
+
+  /* ---------------- settings ---------------- */
+  const G = 6.0;                         // gravity, slow and weighty
+  const DT = 1 / 120;
+  const HOVER = 1.45;                    // the form's centre hangs this high above the floor
+  const WALL = hex("#f6f4ef"), INK = hex("#2a2825"), PLASTER = hex("#fdfcf9");
+  const INNERS = ["#a2382a", "#c9a24a", "#4a5a66", "#7d8b6a", "#5b3a86", "#e0b23a"].map(hex);
+  const ENEMY_INNER = hex("#6900c5");    // the enemy's purple in Assignment 04
+  const MAX_BODIES = 320;
+  const params = new URLSearchParams(location.search);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let autoplay = params.get("auto") !== "0" && !reduced;
+
+  function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+  /* ---------------- small maths ---------------- */
+  const V = {
+    add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+    scale: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+    dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+    len: (a) => Math.hypot(a[0], a[1], a[2]),
+    norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+    lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+  };
+  const Q = {
+    id: () => [0, 0, 0, 1],
+    axis: (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; },
+    mul: (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]],
+    norm: (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; },
+    rot: (q, v) => {                     // rotate v by q
+      const x = q[0], y = q[1], z = q[2], w = q[3];
+      const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+      return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx];
+    },
+    conj: (q) => [-q[0], -q[1], -q[2], q[3]],
+    slerp: (a, b, t) => {
+      let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+      if (d < 0) { b = [-b[0], -b[1], -b[2], -b[3]]; d = -d; }
+      if (d > 0.9995) return Q.norm([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]);
+      const th = Math.acos(d), s = Math.sin(th), wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+      return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb, a[3] * wa + b[3] * wb];
+    },
+    random: () => { const u1 = Math.random(), u2 = Math.random() * 6.2832, u3 = Math.random() * 6.2832, a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
+      return [a * Math.sin(u2), a * Math.cos(u2), b * Math.sin(u3), b * Math.cos(u3)]; },
+  };
+  const M4 = {
+    persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; },
+    look(e, c, u) {
+      const z = V.norm(V.sub(e, c)), x = V.norm(V.cross(u, z)), y = V.cross(z, x);
+      return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -V.dot(x, e), -V.dot(y, e), -V.dot(z, e), 1];
+    },
+    mul(a, b) { const o = new Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+    model(q, p, s) {
+      const [x, y, z, w] = q;
+      return [(1 - 2 * (y * y + z * z)) * s, 2 * (x * y + z * w) * s, 2 * (x * z - y * w) * s, 0,
+              2 * (x * y - z * w) * s, (1 - 2 * (x * x + z * z)) * s, 2 * (y * z + x * w) * s, 0,
+              2 * (x * z + y * w) * s, 2 * (y * z - x * w) * s, (1 - 2 * (x * x + y * y)) * s, 0,
+              p[0], p[1], p[2], 1];
+    },
+    invert(m) {
+      const a = m, o = new Array(16);
+      const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4];
+      const b03 = a[1] * a[6] - a[2] * a[5], b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6];
+      const b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12], b08 = a[8] * a[15] - a[11] * a[12];
+      const b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+      const d = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+      o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * d; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * d;
+      o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * d; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * d;
+      o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * d; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * d;
+      o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * d; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * d;
+      o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * d; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * d;
+      o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * d; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * d;
+      o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * d; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * d;
+      o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * d; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * d;
+      return o;
+    },
+  };
+  const ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const backOut = (t) => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  /* ---------------- GL ---------------- */
+  const canvas = document.getElementById("gl");
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+  if (!gl) { document.getElementById("fail").style.display = "grid"; return; }
+
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+
+  const solid = program(`#version 300 es
+    layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in float aF;
+    uniform mat4 uVP, uM;
+    out vec3 vN; flat out float vF;
+    void main() { vN = mat3(uM) * aN; vF = aF; gl_Position = uVP * uM * vec4(aP, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec3 vN; flat in float vF;
+    uniform vec3 uOuter, uInner; uniform float uId;
+    layout(location=0) out vec4 oC; layout(location=1) out vec4 oN;
+    void main() {
+      vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+      vec3 L = normalize(vec3(-0.45, 0.85, 0.35));
+      float d = max(dot(n, L), 0.0), hemi = 0.5 + 0.5 * n.y;
+      vec3 c = vF > 0.5 ? uInner * (0.80 + 0.17 * d + 0.08 * hemi) : uOuter * (0.74 + 0.20 * d + 0.08 * hemi);
+      oC = vec4(c, 1.0);
+      oN = vec4(n * 0.5 + 0.5, (uId * 2.0 + vF + 0.5) / 255.0);
+    }`);
+
+  const shade = program(`#version 300 es
+    layout(location=0) in vec2 aC; layout(location=1) in vec4 aI;
+    uniform mat4 uVP; out vec2 vC; out float vA;
+    void main() { vC = aC; vA = aI.w; gl_Position = uVP * vec4(aI.x + aC.x * aI.z, 0.0, aI.y + aC.y * aI.z, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec2 vC; in float vA; uniform vec3 uInk; layout(location=0) out vec4 o;
+    void main() { float r = length(vC); float a = vA * pow(clamp(1.0 - r, 0.0, 1.0), 1.6); o = vec4(uInk, a); }`);
+
+  const ink = program(`#version 300 es
+    out vec2 vUv;
+    void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec2 vUv;
+    uniform sampler2D uCol, uNid, uDep; uniform vec2 uPx; uniform float uNear, uFar; uniform vec3 uInk;
+    out vec4 o;
+    float lin(float d) { float z = d * 2.0 - 1.0; return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear)); }
+    void main() {
+      vec4 c = texture(uCol, vUv), a = texture(uNid, vUv);
+      float da = lin(texture(uDep, vUv).r);
+      float e = 0.0;
+      for (int k = 0; k < 8; k++) {
+        float ang = float(k) * 0.785398;
+        vec2 off = vec2(cos(ang), sin(ang)) * uPx;
+        vec4 b = texture(uNid, vUv + off);
+        if (a.a < 0.002 && b.a < 0.002) continue;               // floor and air: no lines
+        float ed = 0.0;
+        if (abs(a.a - b.a) > 0.002) ed = 1.0;                     // another piece, or the cut face meets the skin
+        else {
+          float db = lin(texture(uDep, vUv + off).r);
+          vec3 na = a.xyz * 2.0 - 1.0, nb = b.xyz * 2.0 - 1.0;
+          ed = max(smoothstep(0.93, 0.80, dot(na, nb)), smoothstep(0.035, 0.07, abs(da - db) / da));
+        }
+        e += ed;
+      }
+      e = clamp(e / 3.0, 0.0, 1.0);
+      o = vec4(mix(c.rgb, uInk, e * 0.94), 1.0);
+    }`);
+
+  // contact-shadow quad, instanced
+  const quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
+  const shadowBuf = gl.createBuffer(), shadowVao = gl.createVertexArray();
+  gl.bindVertexArray(shadowVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, shadowBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.bindVertexArray(null);
+  const emptyVao = gl.createVertexArray();
+
+  // offscreen target: shaded colour, normal + piece id, depth
+  let fbo = null, texCol, texNid, texDep, W = 0, H = 0, dpr = 1;
+  function makeTargets() {
+    for (const t of [texCol, texNid, texDep]) if (t) gl.deleteTexture(t);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    const tex = (fmt, f, type) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, W, H, 0, f, type, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    texCol = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    texNid = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    texDep = tex(gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT);
+    fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texCol, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, texNid, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texDep, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(innerWidth * dpr)), h = Math.max(1, Math.round(innerHeight * dpr));
+    if (w !== W || h !== H) { W = canvas.width = w; H = canvas.height = h; makeTargets(); }
+  }
+
+  /* ---------------- geometry for one body ---------------- */
+  // Flat faces for polyhedra; the enemy gets smooth skin (creases over 40° stay sharp).
+  // Fresh fracture faces are always flat.
+  function upload(mesh, smooth) {
+    const P = mesh.p, T = mesh.t, nt = T.length / 4;
+    const fn = new Float32Array(nt * 3), vn = smooth ? new Float32Array(P.length) : null;
+    for (let k = 0; k < nt; k++) {
+      const a = 3 * T[4 * k], b = 3 * T[4 * k + 1], c = 3 * T[4 * k + 2];
+      const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const n = V.cross(e1, e2);
+      if (smooth && T[4 * k + 3] === 0) for (const v of [a, b, c]) { vn[v] += n[0]; vn[v + 1] += n[1]; vn[v + 2] += n[2]; }
+      const u = V.norm(n); fn[3 * k] = u[0]; fn[3 * k + 1] = u[1]; fn[3 * k + 2] = u[2];
+    }
+    if (smooth) for (let i = 0; i < vn.length; i += 3) { const u = V.norm([vn[i], vn[i + 1], vn[i + 2]]); vn[i] = u[0]; vn[i + 1] = u[1]; vn[i + 2] = u[2]; }
+    const data = new Float32Array(nt * 3 * 7);
+    let o = 0;
+    for (let k = 0; k < nt; k++) {
+      const f = T[4 * k + 3];
+      for (let q = 0; q < 3; q++) {
+        const v = 3 * T[4 * k + q];
+        let nx = fn[3 * k], ny = fn[3 * k + 1], nz = fn[3 * k + 2];
+        if (smooth && f === 0 && vn[v] * nx + vn[v + 1] * ny + vn[v + 2] * nz > 0.766) { nx = vn[v]; ny = vn[v + 1]; nz = vn[v + 2]; }
+        data[o++] = P[v]; data[o++] = P[v + 1]; data[o++] = P[v + 2];
+        data[o++] = nx; data[o++] = ny; data[o++] = nz; data[o++] = f;
+      }
+    }
+    const vao = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    gl.bindVertexArray(null);
+    return { vao, buf, count: nt * 3 };
+  }
+  function freeGeo(g) { if (g) { gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.buf); } }
+
+  /* ---------------- forms ---------------- */
+  const HEDRA = { 4: "tetrahedron", 5: "pentahedron", 6: "hexahedron", 7: "heptahedron", 8: "octahedron", 9: "enneahedron",
+    10: "decahedron", 11: "hendecahedron", 12: "dodecahedron", 13: "tridecahedron", 14: "tetradecahedron", 15: "pentadecahedron",
+    16: "hexadecahedron", 17: "heptadecahedron", 18: "octadecahedron", 19: "enneadecahedron", 20: "icosahedron",
+    21: "henicosahedron", 22: "docosahedron", 23: "tricosahedron", 24: "tetracosahedron" };
+
+  // Centre on the centre of mass and size to a common reach, so every form hangs the same.
+  // A form can be several closed solids (the enemy's head and its two eyes): they move as one.
+  function normalise(parts, reach) {
+    let V = 0, c = [0, 0, 0], r = 0;
+    for (const m of parts) { const k = Fracture.centroid(m); V += k[3]; c = V3add(c, [k[0] * k[3], k[1] * k[3], k[2] * k[3]]); }
+    c = [c[0] / V, c[1] / V, c[2] / V];
+    for (const m of parts) for (let i = 0; i < m.p.length; i += 3) r = Math.max(r, Math.hypot(m.p[i] - c[0], m.p[i + 1] - c[1], m.p[i + 2] - c[2]));
+    const s = reach / r;
+    return parts.map((m) => {
+      const P = m.p, p = new Float32Array(P.length);
+      for (let i = 0; i < P.length; i += 3) { p[i] = (P[i] - c[0]) * s; p[i + 1] = (P[i + 1] - c[1]) * s; p[i + 2] = (P[i + 2] - c[2]) * s; }
+      return { p, t: Int32Array.from(m.t) };
+    });
+  }
+  function V3add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function makePolyhedron(faces) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const m = Fracture.polyhedron(faces);
+      const b = Fracture.bounds(m);
+      if (m.faces >= 4 && Math.max(...b.hi.map(Math.abs), ...b.lo.map(Math.abs)) < 2.4 && Fracture.volume(m) > 0.3) {
+        const name = HEDRA[m.faces] ? "Irregular " + HEDRA[m.faces] : `Irregular ${m.faces}-hedron`;
+        return { parts: normalise([m], 1.0), smooth: false, inner: INNERS[Math.floor(Math.random() * INNERS.length)],
+                 name, desc: `${m.faces} faces, no two alike.`, seeds: [10, 34], enemy: false };
+      }
+    }
+    return makePolyhedron(8);
+  }
+  function makeEnemy() {
+    const shells = ENEMY.map((s) => { const t = []; for (let k = 0; k < s.t.length; k += 3) t.push(s.t[k], s.t[k + 1], s.t[k + 2], 0); return { p: s.v, t }; });
+    return { parts: normalise(shells, 1.1), smooth: true, inner: ENEMY_INNER, name: "The Enemy",
+             desc: "The purple foe from Assignment 04 (2019): Blender's Suzanne, the monkey every 3D artist knows.",
+             seeds: [14, 28], enemy: true };
+  }
+  let deck = [], formCount = 0;
+  function nextForm(which) {
+    if (which === "enemy") return makeEnemy();
+    if (!deck.length) { deck = [0, 0, 0, 1]; for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; } }
+    if (formCount++ === 0) deck = deck.filter((x) => x === 0).concat(deck.filter((x) => x === 1)); // open on a polyhedron
+    return deck.shift() ? makeEnemy() : makePolyhedron(6 + Math.floor(Math.random() * 19));
+  }
+
+  /* ---------------- world state ---------------- */
+  // state: whole | cracking | broken | mending | swapping
+  let state = "whole", form = null, formGeo = [];
+  let objYaw = Math.random() * 6.28, objTilt = Q.id(), objScale = 1, bob = 0;
+  let bodies = [], nextId = 1, brokenT = 0, settleT = 0, idleT = -1.5, mendT = 0, swapT = 0, pendingForm = null, shudder = 0;
+  let cycles = 0;
+
+  function objPose() {
+    const q = Q.mul(Q.axis([0, 1, 0], objYaw), objTilt);
+    return { p: [0, HOVER + Math.sin(bob) * 0.05, 0], q };
+  }
+  function setForm(f) {
+    formGeo.forEach(freeGeo);
+    for (const b of bodies) freeGeo(b.geo);
+    bodies = [];
+    form = f; formGeo = f.parts.map((m) => upload(m, f.smooth));
+    objTilt = Q.axis(V.norm([Math.random() - 0.5, 0, Math.random() - 0.5]), (Math.random() - 0.5) * (f.enemy ? 0.3 : 0.9));
+    state = "whole"; cycles = 0;
+    document.getElementById("b-enemy").setAttribute("aria-pressed", String(f.enemy));
+    caption();
+  }
+  function caption(extra) {
+    document.getElementById("name").textContent = form.name;
+    document.getElementById("desc").textContent = form.desc + " " + (extra || (state === "whole" ? "Click it to break it." : ""));
+    document.getElementById("b-mend").disabled = !(state === "broken");
+    window.__shatter = { state, pieces: bodies.length, form: form.name };
+  }
+
+  function makeBody(piece, smooth, inner, pos, q) {
+    const P = piece.p; let r = 0, r2 = 0;
+    for (let i = 0; i < P.length; i += 3) { const d2 = P[i] * P[i] + P[i + 1] * P[i + 1] + P[i + 2] * P[i + 2]; r = Math.max(r, d2); r2 += d2; }
+    r = Math.sqrt(r); r2 /= P.length / 3;
+    const mass = Math.max(Math.abs(piece.v), 1e-6);
+    return { mesh: { p: P, t: piece.t }, geo: upload(piece, smooth), smooth, inner, pos, q, v: [0, 0, 0], w: [0, 0, 0],
+             invM: 1 / mass, invI: 1 / (mass * Math.max(r2 * 0.4, 1e-6)), r, vol: mass, id: nextId++, sleep: 0, asleep: false,
+             home: null, scale: 1 };
+  }
+
+  /* ---------------- breaking ---------------- */
+  const engineSrc = document.getElementById("engine").textContent;
+  let worker = null, jobs = new Map(), jobSeq = 0;
+  try {
+    const src = engineSrc + "\nself.onmessage = (e) => { const r = Fracture.job(e.data.job); self.postMessage({ id: e.data.id, pieces: r }, r.flatMap((x) => [x.p.buffer, x.t.buffer])); };";
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = (e) => { const cb = jobs.get(e.data.id); jobs.delete(e.data.id); if (cb) cb(e.data.pieces); };
+    worker.onerror = () => { worker = null; for (const [, cb] of jobs) cb(null); jobs.clear(); };
+  } catch (err) { worker = null; }
+  function runJob(job, cb) {
+    if (worker) { const id = ++jobSeq; jobs.set(id, (r) => cb(r || Fracture.job(job))); worker.postMessage({ id, job }); }
+    else setTimeout(() => cb(Fracture.job(job)), 0);
+  }
+
+  // Break the whole form (target null) or one piece, where the ray hit it.
+  function strike(target, hitLocal, normalLocal, rayDir, part = 0) {
+    if (state === "whole") {
+      const pose = objPose(), [lo, hi] = form.seeds;
+      const count = lo + Math.floor(Math.random() * (hi - lo + 1));
+      state = "cracking"; shudder = 1; idleT = Math.min(idleT, 0);
+      caption("…");
+      // The struck solid takes the full break; any others (the eyes) crack in two or three,
+      // or come away whole.
+      const all = []; let waiting = form.parts.length;
+      form.parts.forEach((m, k) => {
+        const n = k === 0 ? count : (k === part ? 4 : 1) + Math.floor(Math.random() * 3);
+        runJob({ p: m.p, t: m.t, hit: hitLocal, normal: normalLocal, count: n, size: 1.0 }, (pieces) => {
+          all.push(...pieces);
+          if (--waiting === 0) spawn(all);
+        });
+      });
+      const spawn = (pieces) => {
+        if (state !== "cracking") return;
+        const impact = V.add(pose.p, Q.rot(pose.q, hitLocal));
+        for (const pc of pieces) {
+          const b = makeBody(pc, form.smooth, form.inner, V.add(pose.p, Q.rot(pose.q, pc.c)), pose.q.slice());
+          b.home = { c: pc.c };
+          kick(b, impact, rayDir, 1);
+          bodies.push(b);
+        }
+        state = "broken"; brokenT = 0; settleT = 0; shudder = 0;
+        caption(`Broken into ${bodies.length} pieces.`);
+      };
+    } else if (state === "broken" && target && bodies.length < MAX_BODIES) {
+      const b = target; b.busy = true;
+      const size = Math.max(b.r, 0.05), count = 4 + Math.floor(Math.random() * 6);
+      runJob({ p: b.mesh.p, t: b.mesh.t, hit: hitLocal, normal: normalLocal, count, size }, (pieces) => {
+        const i = bodies.indexOf(b);
+        if (i < 0 || state !== "broken") return;
+        bodies.splice(i, 1); freeGeo(b.geo);
+        const impact = V.add(b.pos, Q.rot(b.q, hitLocal));
+        for (const pc of pieces) {
+          const nb = makeBody(pc, b.smooth, b.inner, V.add(b.pos, Q.rot(b.q, pc.c)), b.q.slice());
+          nb.home = { c: V.add(b.home.c, pc.c) };
+          nb.v = b.v.slice(); nb.w = b.w.slice();
+          kick(nb, impact, rayDir, 0.7);
+          bodies.push(nb);
+        }
+        for (const o of bodies) if (V.len(V.sub(o.pos, impact)) < 1.2) o.asleep = false;
+        settleT = 0; brokenT = Math.min(brokenT, 1.5);
+        caption(`Broken into ${bodies.length} pieces.`);
+      });
+    }
+  }
+  function kick(b, impact, rayDir, power) {
+    const to = V.sub(b.pos, impact), d = V.len(to), dir = d > 1e-6 ? V.scale(to, 1 / d) : V.norm(rayDir);
+    const fall = 1 / (0.35 + d);
+    const speed = (0.9 + Math.random() * 0.8) * fall * 1.5 * power;
+    b.v = V.add(b.v, V.add(V.add(V.scale(dir, speed), V.scale(rayDir, 0.7 * fall * power)), [0, (0.6 + Math.random() * 0.6) * power, 0]));
+    const spin = (1.5 + Math.random() * 5 * fall) * power, ax = V.norm([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]);
+    b.w = V.add(b.w, V.scale(ax, spin));
+    b.asleep = false; b.sleep = 0;
+  }
+
+  function mend() {
+    if (state !== "broken") return;
+    const pose = objPose();
+    for (const b of bodies) {
+      b.from = { p: b.pos.slice(), q: b.q.slice() };
+      b.to = { p: V.add(pose.p, Q.rot(pose.q, b.home.c)), q: pose.q.slice() };
+      const dist = V.len(V.sub(b.to.p, b.from.p));
+      b.delay = Math.random() * 0.45 + Math.min(dist, 3) * 0.08;
+      b.dur = 0.9 + Math.min(dist, 3) * 0.15;
+      b.lift = 0.25 + Math.min(dist, 3) * 0.18;
+    }
+    state = "mending"; mendT = 0; caption("Mending.");
+  }
+
+  function swap(f) {
+    if (state === "cracking") return;
+    pendingForm = f; swapT = 0; state = "swapping";
+  }
+
+  /* ---------------- physics ---------------- */
+  function step(dt) {
+    for (const b of bodies) {
+      if (b.asleep) continue;
+      b.v[1] -= G * dt;
+      b.pos = V.add(b.pos, V.scale(b.v, dt));
+      const w = b.w;
+      b.q = Q.norm(Q.mul([w[0] * dt * 0.5, w[1] * dt * 0.5, w[2] * dt * 0.5, 1], b.q));
+      // floor contacts: the lowest few vertices under y = 0
+      const q = b.q, P = b.mesh.p;
+      const [x, y, z, s] = q;
+      const r10 = 2 * (x * y + z * s), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * s);
+      let c = [];
+      for (let i = 0; i < P.length; i += 3) {
+        const wy = b.pos[1] + r10 * P[i] + r11 * P[i + 1] + r12 * P[i + 2];
+        if (wy < 0) c.push([wy, i]);
+      }
+      let touching = false;
+      if (c.length) {
+        touching = true;
+        c.sort((a, b2) => a[0] - b2[0]);
+        b.pos[1] -= c[0][0];
+        if (c.length > 4) c = [c[0], c[Math.floor(c.length / 3)], c[Math.floor(2 * c.length / 3)], c[c.length - 1]];
+        for (const [, i] of c) {
+          const r = Q.rot(q, [P[i], P[i + 1], P[i + 2]]);
+          const vp = V.add(b.v, V.cross(b.w, r));
+          if (vp[1] >= 0) continue;
+          const k = b.invM + b.invI * (r[0] * r[0] + r[2] * r[2]);
+          const e = vp[1] < -0.8 ? 0.28 : 0.0;
+          const jn = -(1 + e) * vp[1] / k / c.length * 1.6;
+          b.v[1] += jn * b.invM;
+          b.w = V.add(b.w, V.scale([-r[2], 0, r[0]], b.invI * jn));
+          // friction
+          const vp2 = V.add(b.v, V.cross(b.w, r)), vt = [vp2[0], 0, vp2[2]], vtl = V.len(vt);
+          if (vtl > 1e-6) {
+            const t = V.scale(vt, 1 / vtl);
+            const rt = V.cross(r, t), kt = b.invM + b.invI * V.dot(rt, rt);
+            const jt = Math.min(0.55 * jn, vtl / kt);
+            b.v = V.sub(b.v, V.scale(t, jt * b.invM));
+            b.w = V.sub(b.w, V.scale(rt, jt * b.invI));
+          }
+        }
+      }
+      const lin = touching ? 1 - 1.2 * dt : 1 - 0.02 * dt, ang = touching ? 1 - 2.5 * dt : 1 - 0.05 * dt;
+      b.v = V.scale(b.v, lin); b.w = V.scale(b.w, ang);
+      if (touching && V.len(b.v) < 0.06 && V.len(b.w) < 0.15) { b.sleep += dt; if (b.sleep > 0.4) { b.asleep = true; b.v = [0, 0, 0]; b.w = [0, 0, 0]; } }
+      else b.sleep = 0;
+    }
+  }
+
+  /* ---------------- camera & picking ---------------- */
+  let camYaw = 0.55, camPitch = 0.30, camDist = 6.2, viewProj = null, eye = [0, 0, 0];
+  const TARGET = [0, 1.0, 0], NEAR = 0.1, FAR = 60;
+  function camera() {
+    const asp = W / H;
+    const dist = camDist * Math.max(1, 1.15 / asp);
+    eye = [TARGET[0] + Math.sin(camYaw) * Math.cos(camPitch) * dist, TARGET[1] + Math.sin(camPitch) * dist, TARGET[2] + Math.cos(camYaw) * Math.cos(camPitch) * dist];
+    viewProj = M4.mul(M4.persp(38 * Math.PI / 180, asp, NEAR, FAR), M4.look(eye, TARGET, [0, 1, 0]));
+  }
+  function ray(cx, cy) {
+    const inv = M4.invert(viewProj), x = cx / innerWidth * 2 - 1, y = 1 - cy / innerHeight * 2;
+    const un = (z) => { const v = [x, y, z, 1], o = [0, 0, 0, 0]; for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) o[i] += inv[k * 4 + i] * v[k]; return [o[0] / o[3], o[1] / o[3], o[2] / o[3]]; };
+    const a = un(-1), b = un(1);
+    return { o: a, d: V.norm(V.sub(b, a)) };
+  }
+  function hitTest(o, d, mesh, pos, q, scale) {
+    const qi = Q.conj(q);
+    const lo = V.scale(Q.rot(qi, V.sub(o, pos)), 1 / scale), ld = Q.rot(qi, d);
+    const h = Fracture.raycast(mesh, lo, ld);
+    if (!h) return null;
+    const P = mesh.p, T = mesh.t, k = 4 * h.tri;
+    const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+    const n = V.norm(V.cross([P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]]));
+    return { t: h.t * scale, local: V.add(lo, V.scale(ld, h.t)), normal: n, ld };
+  }
+  function hitForm(o, d) {
+    const pose = objPose(); let best = null;
+    form.parts.forEach((m, part) => {
+      const h = hitTest(o, d, m, pose.p, pose.q, objScale);
+      if (h && (!best || h.t < best.t)) { h.part = part; best = h; }
+    });
+    return best;
+  }
+  function pick(cx, cy) {
+    const { o, d } = ray(cx, cy);
+    if (state === "whole") {
+      const h = hitForm(o, d);
+      return h ? { target: null, h, d } : null;
+    }
+    if (state === "broken") {
+      let best = null;
+      for (const b of bodies) {
+        if (b.busy) continue;
+        // cheap sphere test first
+        const oc = V.sub(b.pos, o), t = V.dot(oc, d);
+        if (V.dot(oc, oc) - t * t > b.r * b.r) continue;
+        const h = hitTest(o, d, b.mesh, b.pos, b.q, 1);
+        if (h && (!best || h.t < best.h.t)) best = { target: b, h, d };
+      }
+      return best;
+    }
+    return null;
+  }
+  function strikeAt(cx, cy) {
+    const p = pick(cx, cy);
+    if (!p) return false;
+    strike(p.target, p.h.local, p.h.normal, p.d, p.h.part);
+    return true;
+  }
+  function strikeRandom() {
+    // aim at the form from the camera, a little off centre
+    for (let i = 0; i < 30; i++) {
+      const pose = objPose();
+      const aim = V.add(pose.p, [(Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9]);
+      const d = V.norm(V.sub(aim, eye));
+      const h = hitForm(eye, d);
+      if (h) { strike(null, h.local, h.normal, d, h.part); return; }
+    }
+  }
+
+  /* ---------------- input ---------------- */
+  let down = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    down = { x: e.clientX, y: e.clientY, yaw: camYaw, pitch: camPitch, moved: false };
+    idleT = -12;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (down) {
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
+      if (!down.moved && Math.hypot(dx, dy) > 6) { down.moved = true; canvas.classList.add("drag"); }
+      if (down.moved) { camYaw = down.yaw - dx * 0.006; camPitch = clamp(down.pitch + dy * 0.004, 0.05, 1.2); }
+    } else if (e.pointerType === "mouse") canvas.classList.toggle("hot", !!pick(e.clientX, e.clientY));
+  });
+  const up = (e) => {
+    if (down && !down.moved) strikeAt(e.clientX, e.clientY);
+    down = null; canvas.classList.remove("drag");
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", () => { down = null; canvas.classList.remove("drag"); });
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); camDist = clamp(camDist * Math.exp(e.deltaY * 0.001), 3.5, 11); idleT = -12; }, { passive: false });
+
+  const newForm = () => { idleT = -12; swap(nextForm()); };
+  const doMend = () => { idleT = -12; mend(); };
+  const enemy = () => { idleT = -12; swap(form && form.enemy ? nextForm() : nextForm("enemy")); };
+  document.getElementById("b-new").onclick = newForm;
+  document.getElementById("b-mend").onclick = doMend;
+  document.getElementById("b-enemy").onclick = enemy;
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { if (parent !== window) parent.postMessage("museum:close", location.origin); return; }
+    const k = e.key.toLowerCase();
+    if (k === "n") newForm();
+    else if (k === "m") doMend();
+    else if (k === "e") enemy();
+    else if (k === " ") { e.preventDefault(); idleT = -12; if (state === "whole") strikeRandom(); else if (state === "broken") mend(); }
+  });
+
+  /* ---------------- frame ---------------- */
+  function update(dt) {
+    idleT += dt;
+    if (!reduced && (state === "whole" || state === "cracking")) objYaw += dt * (state === "whole" ? 0.22 : 0);
+    if (!reduced) bob += dt * 1.1;
+
+    if (state === "whole" && autoplay && idleT > 4) { idleT = 0; strikeRandom(); }
+
+    if (state === "broken") {
+      brokenT += dt;
+      let acc = Math.min(dt, 0.1);
+      while (acc > 1e-6) { const h = Math.min(DT, acc); step(h); acc -= h; }
+      if (bodies.every((b) => b.asleep)) settleT += dt; else settleT = 0;
+      if (autoplay && idleT > 0 && (settleT > 2.2 || brokenT > 9)) { idleT = 0; mend(); }
+    }
+
+    if (state === "mending") {
+      mendT += dt;
+      let done = true;
+      for (const b of bodies) {
+        const t = clamp((mendT - b.delay) / b.dur, 0, 1), k = ease(t);
+        if (t < 1) done = false;
+        b.pos = V.lerp(b.from.p, b.to.p, k); b.pos[1] += Math.sin(Math.PI * k) * b.lift;
+        b.q = Q.slerp(b.from.q, b.to.q, k);
+      }
+      if (done) {
+        for (const b of bodies) freeGeo(b.geo);
+        bodies = []; state = "whole"; cycles++;
+        caption();
+        if (autoplay && idleT > 0) { idleT = 1.5; if (cycles >= 1) { swapT = 0; pendingForm = nextForm(); state = "swapping"; } }
+      }
+    }
+
+    if (state === "swapping") {
+      swapT += dt;
+      if (pendingForm) {
+        const t = clamp(swapT / 0.35, 0, 1), s = 1 - ease(t);
+        objScale = s; for (const b of bodies) b.scale = s;
+        if (t >= 1) { setForm(pendingForm); pendingForm = null; swapT = 0; objScale = 0; state = "swapping"; }
+      } else {
+        const t = clamp(swapT / 0.6, 0, 1);
+        objScale = Math.max(0.001, backOut(t));
+        if (t >= 1) { objScale = 1; state = "whole"; idleT = Math.min(idleT, 0.5); caption(); }
+      }
+    }
+    if (shudder > 0) shudder = Math.max(0, shudder - dt * 3);
+  }
+
+  function shadowsData() {
+    const out = [];
+    const add = (p, r) => {
+      const h = Math.max(p[1], 0);
+      const a = 0.22 * clamp(1 - h / 3.2, 0, 1);
+      if (a <= 0) return;
+      out.push(p[0] + 0.25 * h, p[2] - 0.2 * h, r * (1.05 + 0.35 * h), a);
+    };
+    if (state === "whole" || state === "cracking" || (state === "swapping" && !bodies.length)) {
+      const pose = objPose(); add(pose.p, 0.95 * objScale);
+    } else for (const b of bodies) add(b.pos, b.r * 0.9 * b.scale);
+    return new Float32Array(out);
+  }
+
+  function draw() {
+    resize(); camera();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, W, H);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.clearBufferfv(gl.COLOR, 0, [...WALL, 1]);
+    gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+    gl.clearBufferfv(gl.DEPTH, 0, [1]);
+
+    // contact shadows on the floor
+    const sd = shadowsData();
+    if (sd.length) {
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
+      gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(shade.p);
+      gl.uniformMatrix4fv(shade.u.uVP, false, viewProj); gl.uniform3fv(shade.u.uInk, INK);
+      gl.bindBuffer(gl.ARRAY_BUFFER, shadowBuf); gl.bufferData(gl.ARRAY_BUFFER, sd, gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(shadowVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sd.length / 4);
+      gl.disable(gl.BLEND);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    }
+
+    // solids
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.useProgram(solid.p);
+    gl.uniformMatrix4fv(solid.u.uVP, false, viewProj);
+    gl.uniform3fv(solid.u.uOuter, PLASTER);
+    if (state === "whole" || state === "cracking" || (state === "swapping" && !bodies.length)) {
+      const pose = objPose();
+      if (shudder > 0) pose.p = V.add(pose.p, V.scale([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], 0.035 * shudder));
+      gl.uniform3fv(solid.u.uInner, form.inner);
+      gl.uniform1f(solid.u.uId, 1);
+      gl.uniformMatrix4fv(solid.u.uM, false, M4.model(pose.q, pose.p, Math.max(objScale, 0.001)));
+      for (const g of formGeo) { gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.count); }
+    } else {
+      for (const b of bodies) {
+        gl.uniform3fv(solid.u.uInner, b.inner);
+        gl.uniform1f(solid.u.uId, 1 + (b.id % 120));
+        gl.uniformMatrix4fv(solid.u.uM, false, M4.model(b.q, b.pos, Math.max(b.scale, 0.001)));
+        gl.bindVertexArray(b.geo.vao); gl.drawArrays(gl.TRIANGLES, 0, b.geo.count);
+      }
+    }
+    gl.bindVertexArray(null);
+
+    // ink pass to the screen
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(ink.p);
+    [[texCol, "uCol"], [texNid, "uNid"], [texDep, "uDep"]].forEach(([t, n], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(ink.u[n], i); });
+    const px = Math.max(1, dpr * 0.85);
+    gl.uniform2f(ink.u.uPx, px / W, px / H);
+    gl.uniform1f(ink.u.uNear, NEAR); gl.uniform1f(ink.u.uFar, FAR);
+    gl.uniform3fv(ink.u.uInk, INK);
+    gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05); last = now;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+
+  const start = params.get("form");
+  setForm(start === "enemy" ? makeEnemy() : start && +start >= 4 ? makePolyhedron(+start) : nextForm());
+  if (start === "enemy") formCount = 1;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

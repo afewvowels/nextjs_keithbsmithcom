@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shatter</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f6f4ef; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #2a2825;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas.hot { cursor: crosshair; }
+  canvas.drag { cursor: grabbing; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #6e6a62; }
+  .title b { color: #2a2825; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; right: 22px; }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #6e6a62; max-width: 40em; }
+  .picker { position: fixed; top: 14px; right: 14px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .picker button { font: inherit; font-size: 13px; color: #2a2825; background: #fdfcf9; border: 1.5px solid #d6d1c6;
+                   border-radius: 999px; padding: 6px 13px 6px 10px; cursor: pointer; }
+  .picker button i { font-style: normal; display: inline-block; width: 1.35em; color: #a19b90; font-size: 11px; }
+  .picker button:hover:not(:disabled) { border-color: #2a2825; }
+  .picker button:disabled { color: #b5afa4; cursor: default; }
+  .picker button[aria-pressed="true"] { border-color: #a2382a; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #8a857b; text-align: right; }
+  @media (max-width: 640px) {
+    .picker { left: 10px; right: 10px; justify-content: flex-start; top: 40px; }
+    .picker button i { display: none; }
+    .hint { display: none; }
+    .caption { bottom: 14px; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #6e6a62; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A solid form hanging in the air. Click it to break it."></canvas>
+<div class="hud title"><b>Shatter</b> · Voronoi fracture, live</div>
+<div class="picker" role="toolbar" aria-label="Shatter">
+  <button id="b-new" type="button"><i>N</i>New form</button>
+  <button id="b-mend" type="button" disabled><i>M</i>Mend</button>
+  <button id="b-enemy" type="button" aria-pressed="false"><i>E</i>The Enemy</button>
+</div>
+<div class="hud caption"><h1 id="name"></h1><p id="desc"></p></div>
+<div class="hud hint">Click to break · click a piece to break it again · drag to turn</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+
+<script id="engine">
+%%FRACTURE%%
+</script>
+<script>
+"use strict";
+/* Shatter, a gallery piece for keithbsmith.com.
+   Every break is worked out fresh: Voronoi seeds crowd round the spot you clicked, the form is
+   carved into one closed cell per seed (engine above, run in a Web Worker), and the pieces fall
+   under a small hand-rolled rigid-body step onto the gallery floor. Drawn like the rest of the
+   museum: plaster-white solids, ink outlines found from depth, normals and piece ids, and the
+   fresh fracture faces in one flat colour. No dependencies. */
+(function () {
+  const ENEMY = %%ENEMY%%;
+
+  /* ---------------- settings ---------------- */
+  const G = 6.0;                         // gravity, slow and weighty
+  const DT = 1 / 120;
+  const HOVER = 1.45;                    // the form's centre hangs this high above the floor
+  const WALL = hex("#f6f4ef"), INK = hex("#2a2825"), PLASTER = hex("#fdfcf9");
+  const INNERS = ["#a2382a", "#c9a24a", "#4a5a66", "#7d8b6a", "#5b3a86", "#e0b23a"].map(hex);
+  const ENEMY_INNER = hex("#6900c5");    // the enemy's purple in Assignment 04
+  const MAX_BODIES = 320;
+  const params = new URLSearchParams(location.search);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let autoplay = params.get("auto") !== "0" && !reduced;
+
+  function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+  /* ---------------- small maths ---------------- */
+  const V = {
+    add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+    scale: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+    dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+    len: (a) => Math.hypot(a[0], a[1], a[2]),
+    norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+    lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+  };
+  const Q = {
+    id: () => [0, 0, 0, 1],
+    axis: (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; },
+    mul: (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]],
+    norm: (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; },
+    rot: (q, v) => {                     // rotate v by q
+      const x = q[0], y = q[1], z = q[2], w = q[3];
+      const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+      return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx];
+    },
+    conj: (q) => [-q[0], -q[1], -q[2], q[3]],
+    slerp: (a, b, t) => {
+      let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+      if (d < 0) { b = [-b[0], -b[1], -b[2], -b[3]]; d = -d; }
+      if (d > 0.9995) return Q.norm([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]);
+      const th = Math.acos(d), s = Math.sin(th), wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+      return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb, a[3] * wa + b[3] * wb];
+    },
+    random: () => { const u1 = Math.random(), u2 = Math.random() * 6.2832, u3 = Math.random() * 6.2832, a = Math.sqrt(1 - u1), b = Math.sqrt(u1);
+      return [a * Math.sin(u2), a * Math.cos(u2), b * Math.sin(u3), b * Math.cos(u3)]; },
+  };
+  const M4 = {
+    persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; },
+    look(e, c, u) {
+      const z = V.norm(V.sub(e, c)), x = V.norm(V.cross(u, z)), y = V.cross(z, x);
+      return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -V.dot(x, e), -V.dot(y, e), -V.dot(z, e), 1];
+    },
+    mul(a, b) { const o = new Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+    model(q, p, s) {
+      const [x, y, z, w] = q;
+      return [(1 - 2 * (y * y + z * z)) * s, 2 * (x * y + z * w) * s, 2 * (x * z - y * w) * s, 0,
+              2 * (x * y - z * w) * s, (1 - 2 * (x * x + z * z)) * s, 2 * (y * z + x * w) * s, 0,
+              2 * (x * z + y * w) * s, 2 * (y * z - x * w) * s, (1 - 2 * (x * x + y * y)) * s, 0,
+              p[0], p[1], p[2], 1];
+    },
+    invert(m) {
+      const a = m, o = new Array(16);
+      const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4];
+      const b03 = a[1] * a[6] - a[2] * a[5], b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6];
+      const b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12], b08 = a[8] * a[15] - a[11] * a[12];
+      const b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+      const d = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+      o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * d; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * d;
+      o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * d; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * d;
+      o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * d; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * d;
+      o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * d; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * d;
+      o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * d; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * d;
+      o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * d; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * d;
+      o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * d; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * d;
+      o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * d; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * d;
+      return o;
+    },
+  };
+  const ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const backOut = (t) => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  /* ---------------- GL ---------------- */
+  const canvas = document.getElementById("gl");
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+  if (!gl) { document.getElementById("fail").style.display = "grid"; return; }
+
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+
+  const solid = program(`#version 300 es
+    layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in float aF;
+    uniform mat4 uVP, uM;
+    out vec3 vN; flat out float vF;
+    void main() { vN = mat3(uM) * aN; vF = aF; gl_Position = uVP * uM * vec4(aP, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec3 vN; flat in float vF;
+    uniform vec3 uOuter, uInner; uniform float uId;
+    layout(location=0) out vec4 oC; layout(location=1) out vec4 oN;
+    void main() {
+      vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+      vec3 L = normalize(vec3(-0.45, 0.85, 0.35));
+      float d = max(dot(n, L), 0.0), hemi = 0.5 + 0.5 * n.y;
+      vec3 c = vF > 0.5 ? uInner * (0.80 + 0.17 * d + 0.08 * hemi) : uOuter * (0.74 + 0.20 * d + 0.08 * hemi);
+      oC = vec4(c, 1.0);
+      oN = vec4(n * 0.5 + 0.5, (uId * 2.0 + vF + 0.5) / 255.0);
+    }`);
+
+  const shade = program(`#version 300 es
+    layout(location=0) in vec2 aC; layout(location=1) in vec4 aI;
+    uniform mat4 uVP; out vec2 vC; out float vA;
+    void main() { vC = aC; vA = aI.w; gl_Position = uVP * vec4(aI.x + aC.x * aI.z, 0.0, aI.y + aC.y * aI.z, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec2 vC; in float vA; uniform vec3 uInk; layout(location=0) out vec4 o;
+    void main() { float r = length(vC); float a = vA * pow(clamp(1.0 - r, 0.0, 1.0), 1.6); o = vec4(uInk, a); }`);
+
+  const ink = program(`#version 300 es
+    out vec2 vUv;
+    void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`,
+  `#version 300 es
+    precision highp float;
+    in vec2 vUv;
+    uniform sampler2D uCol, uNid, uDep; uniform vec2 uPx; uniform float uNear, uFar; uniform vec3 uInk;
+    out vec4 o;
+    float lin(float d) { float z = d * 2.0 - 1.0; return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear)); }
+    void main() {
+      vec4 c = texture(uCol, vUv), a = texture(uNid, vUv);
+      float da = lin(texture(uDep, vUv).r);
+      float e = 0.0;
+      for (int k = 0; k < 8; k++) {
+        float ang = float(k) * 0.785398;
+        vec2 off = vec2(cos(ang), sin(ang)) * uPx;
+        vec4 b = texture(uNid, vUv + off);
+        if (a.a < 0.002 && b.a < 0.002) continue;               // floor and air: no lines
+        float ed = 0.0;
+        if (abs(a.a - b.a) > 0.002) ed = 1.0;                     // another piece, or the cut face meets the skin
+        else {
+          float db = lin(texture(uDep, vUv + off).r);
+          vec3 na = a.xyz * 2.0 - 1.0, nb = b.xyz * 2.0 - 1.0;
+          ed = max(smoothstep(0.93, 0.80, dot(na, nb)), smoothstep(0.035, 0.07, abs(da - db) / da));
+        }
+        e += ed;
+      }
+      e = clamp(e / 3.0, 0.0, 1.0);
+      o = vec4(mix(c.rgb, uInk, e * 0.94), 1.0);
+    }`);
+
+  // contact-shadow quad, instanced
+  const quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
+  const shadowBuf = gl.createBuffer(), shadowVao = gl.createVertexArray();
+  gl.bindVertexArray(shadowVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, shadowBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.bindVertexArray(null);
+  const emptyVao = gl.createVertexArray();
+
+  // offscreen target: shaded colour, normal + piece id, depth
+  let fbo = null, texCol, texNid, texDep, W = 0, H = 0, dpr = 1;
+  function makeTargets() {
+    for (const t of [texCol, texNid, texDep]) if (t) gl.deleteTexture(t);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    const tex = (fmt, f, type) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, W, H, 0, f, type, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    texCol = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    texNid = tex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    texDep = tex(gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT);
+    fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texCol, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, texNid, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texDep, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(innerWidth * dpr)), h = Math.max(1, Math.round(innerHeight * dpr));
+    if (w !== W || h !== H) { W = canvas.width = w; H = canvas.height = h; makeTargets(); }
+  }
+
+  /* ---------------- geometry for one body ---------------- */
+  // Flat faces for polyhedra; the enemy gets smooth skin (creases over 40° stay sharp).
+  // Fresh fracture faces are always flat.
+  function upload(mesh, smooth) {
+    const P = mesh.p, T = mesh.t, nt = T.length / 4;
+    const fn = new Float32Array(nt * 3), vn = smooth ? new Float32Array(P.length) : null;
+    for (let k = 0; k < nt; k++) {
+      const a = 3 * T[4 * k], b = 3 * T[4 * k + 1], c = 3 * T[4 * k + 2];
+      const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const n = V.cross(e1, e2);
+      if (smooth && T[4 * k + 3] === 0) for (const v of [a, b, c]) { vn[v] += n[0]; vn[v + 1] += n[1]; vn[v + 2] += n[2]; }
+      const u = V.norm(n); fn[3 * k] = u[0]; fn[3 * k + 1] = u[1]; fn[3 * k + 2] = u[2];
+    }
+    if (smooth) for (let i = 0; i < vn.length; i += 3) { const u = V.norm([vn[i], vn[i + 1], vn[i + 2]]); vn[i] = u[0]; vn[i + 1] = u[1]; vn[i + 2] = u[2]; }
+    const data = new Float32Array(nt * 3 * 7);
+    let o = 0;
+    for (let k = 0; k < nt; k++) {
+      const f = T[4 * k + 3];
+      for (let q = 0; q < 3; q++) {
+        const v = 3 * T[4 * k + q];
+        let nx = fn[3 * k], ny = fn[3 * k + 1], nz = fn[3 * k + 2];
+        if (smooth && f === 0 && vn[v] * nx + vn[v + 1] * ny + vn[v + 2] * nz > 0.766) { nx = vn[v]; ny = vn[v + 1]; nz = vn[v + 2]; }
+        data[o++] = P[v]; data[o++] = P[v + 1]; data[o++] = P[v + 2];
+        data[o++] = nx; data[o++] = ny; data[o++] = nz; data[o++] = f;
+      }
+    }
+    const vao = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    gl.bindVertexArray(null);
+    return { vao, buf, count: nt * 3 };
+  }
+  function freeGeo(g) { if (g) { gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.buf); } }
+
+  /* ---------------- forms ---------------- */
+  const HEDRA = { 4: "tetrahedron", 5: "pentahedron", 6: "hexahedron", 7: "heptahedron", 8: "octahedron", 9: "enneahedron",
+    10: "decahedron", 11: "hendecahedron", 12: "dodecahedron", 13: "tridecahedron", 14: "tetradecahedron", 15: "pentadecahedron",
+    16: "hexadecahedron", 17: "heptadecahedron", 18: "octadecahedron", 19: "enneadecahedron", 20: "icosahedron",
+    21: "henicosahedron", 22: "docosahedron", 23: "tricosahedron", 24: "tetracosahedron" };
+
+  // Centre on the centre of mass and size to a common reach, so every form hangs the same.
+  // A form can be several closed solids (the enemy's head and its two eyes): they move as one.
+  function normalise(parts, reach) {
+    let V = 0, c = [0, 0, 0], r = 0;
+    for (const m of parts) { const k = Fracture.centroid(m); V += k[3]; c = V3add(c, [k[0] * k[3], k[1] * k[3], k[2] * k[3]]); }
+    c = [c[0] / V, c[1] / V, c[2] / V];
+    for (const m of parts) for (let i = 0; i < m.p.length; i += 3) r = Math.max(r, Math.hypot(m.p[i] - c[0], m.p[i + 1] - c[1], m.p[i + 2] - c[2]));
+    const s = reach / r;
+    return parts.map((m) => {
+      const P = m.p, p = new Float32Array(P.length);
+      for (let i = 0; i < P.length; i += 3) { p[i] = (P[i] - c[0]) * s; p[i + 1] = (P[i + 1] - c[1]) * s; p[i + 2] = (P[i + 2] - c[2]) * s; }
+      return { p, t: Int32Array.from(m.t) };
+    });
+  }
+  function V3add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function makePolyhedron(faces) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const m = Fracture.polyhedron(faces);
+      const b = Fracture.bounds(m);
+      if (m.faces >= 4 && Math.max(...b.hi.map(Math.abs), ...b.lo.map(Math.abs)) < 2.4 && Fracture.volume(m) > 0.3) {
+        const name = HEDRA[m.faces] ? "Irregular " + HEDRA[m.faces] : `Irregular ${m.faces}-hedron`;
+        return { parts: normalise([m], 1.0), smooth: false, inner: INNERS[Math.floor(Math.random() * INNERS.length)],
+                 name, desc: `${m.faces} faces, no two alike.`, seeds: [10, 34], enemy: false };
+      }
+    }
+    return makePolyhedron(8);
+  }
+  function makeEnemy() {
+    const shells = ENEMY.map((s) => { const t = []; for (let k = 0; k < s.t.length; k += 3) t.push(s.t[k], s.t[k + 1], s.t[k + 2], 0); return { p: s.v, t }; });
+    return { parts: normalise(shells, 1.1), smooth: true, inner: ENEMY_INNER, name: "The Enemy",
+             desc: "The purple foe from Assignment 04 (2019): Blender's Suzanne, the monkey every 3D artist knows.",
+             seeds: [14, 28], enemy: true };
+  }
+  let deck = [], formCount = 0;
+  function nextForm(which) {
+    if (which === "enemy") return makeEnemy();
+    if (!deck.length) { deck = [0, 0, 0, 1]; for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; } }
+    if (formCount++ === 0) deck = deck.filter((x) => x === 0).concat(deck.filter((x) => x === 1)); // open on a polyhedron
+    return deck.shift() ? makeEnemy() : makePolyhedron(6 + Math.floor(Math.random() * 19));
+  }
+
+  /* ---------------- world state ---------------- */
+  // state: whole | cracking | broken | mending | swapping
+  let state = "whole", form = null, formGeo = [];
+  let objYaw = Math.random() * 6.28, objTilt = Q.id(), objScale = 1, bob = 0;
+  let bodies = [], nextId = 1, brokenT = 0, settleT = 0, idleT = -1.5, mendT = 0, swapT = 0, pendingForm = null, shudder = 0;
+  let cycles = 0;
+
+  function objPose() {
+    const q = Q.mul(Q.axis([0, 1, 0], objYaw), objTilt);
+    return { p: [0, HOVER + Math.sin(bob) * 0.05, 0], q };
+  }
+  function setForm(f) {
+    formGeo.forEach(freeGeo);
+    for (const b of bodies) freeGeo(b.geo);
+    bodies = [];
+    form = f; formGeo = f.parts.map((m) => upload(m, f.smooth));
+    objTilt = Q.axis(V.norm([Math.random() - 0.5, 0, Math.random() - 0.5]), (Math.random() - 0.5) * (f.enemy ? 0.3 : 0.9));
+    state = "whole"; cycles = 0;
+    document.getElementById("b-enemy").setAttribute("aria-pressed", String(f.enemy));
+    caption();
+  }
+  function caption(extra) {
+    document.getElementById("name").textContent = form.name;
+    document.getElementById("desc").textContent = form.desc + " " + (extra || (state === "whole" ? "Click it to break it." : ""));
+    document.getElementById("b-mend").disabled = !(state === "broken");
+    window.__shatter = { state, pieces: bodies.length, form: form.name };
+  }
+
+  function makeBody(piece, smooth, inner, pos, q) {
+    const P = piece.p; let r = 0, r2 = 0;
+    for (let i = 0; i < P.length; i += 3) { const d2 = P[i] * P[i] + P[i + 1] * P[i + 1] + P[i + 2] * P[i + 2]; r = Math.max(r, d2); r2 += d2; }
+    r = Math.sqrt(r); r2 /= P.length / 3;
+    const mass = Math.max(Math.abs(piece.v), 1e-6);
+    return { mesh: { p: P, t: piece.t }, geo: upload(piece, smooth), smooth, inner, pos, q, v: [0, 0, 0], w: [0, 0, 0],
+             invM: 1 / mass, invI: 1 / (mass * Math.max(r2 * 0.4, 1e-6)), r, vol: mass, id: nextId++, sleep: 0, asleep: false,
+             home: null, scale: 1 };
+  }
+
+  /* ---------------- breaking ---------------- */
+  const engineSrc = document.getElementById("engine").textContent;
+  let worker = null, jobs = new Map(), jobSeq = 0;
+  try {
+    const src = engineSrc + "\nself.onmessage = (e) => { const r = Fracture.job(e.data.job); self.postMessage({ id: e.data.id, pieces: r }, r.flatMap((x) => [x.p.buffer, x.t.buffer])); };";
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = (e) => { const cb = jobs.get(e.data.id); jobs.delete(e.data.id); if (cb) cb(e.data.pieces); };
+    worker.onerror = () => { worker = null; for (const [, cb] of jobs) cb(null); jobs.clear(); };
+  } catch (err) { worker = null; }
+  function runJob(job, cb) {
+    if (worker) { const id = ++jobSeq; jobs.set(id, (r) => cb(r || Fracture.job(job))); worker.postMessage({ id, job }); }
+    else setTimeout(() => cb(Fracture.job(job)), 0);
+  }
+
+  // Break the whole form (target null) or one piece, where the ray hit it.
+  function strike(target, hitLocal, normalLocal, rayDir, part = 0) {
+    if (state === "whole") {
+      const pose = objPose(), [lo, hi] = form.seeds;
+      const count = lo + Math.floor(Math.random() * (hi - lo + 1));
+      state = "cracking"; shudder = 1; idleT = Math.min(idleT, 0);
+      caption("…");
+      // The struck solid takes the full break; any others (the eyes) crack in two or three,
+      // or come away whole.
+      const all = []; let waiting = form.parts.length;
+      form.parts.forEach((m, k) => {
+        const n = k === 0 ? count : (k === part ? 4 : 1) + Math.floor(Math.random() * 3);
+        runJob({ p: m.p, t: m.t, hit: hitLocal, normal: normalLocal, count: n, size: 1.0 }, (pieces) => {
+          all.push(...pieces);
+          if (--waiting === 0) spawn(all);
+        });
+      });
+      const spawn = (pieces) => {
+        if (state !== "cracking") return;
+        const impact = V.add(pose.p, Q.rot(pose.q, hitLocal));
+        for (const pc of pieces) {
+          const b = makeBody(pc, form.smooth, form.inner, V.add(pose.p, Q.rot(pose.q, pc.c)), pose.q.slice());
+          b.home = { c: pc.c };
+          kick(b, impact, rayDir, 1);
+          bodies.push(b);
+        }
+        state = "broken"; brokenT = 0; settleT = 0; shudder = 0;
+        caption(`Broken into ${bodies.length} pieces.`);
+      };
+    } else if (state === "broken" && target && bodies.length < MAX_BODIES) {
+      const b = target; b.busy = true;
+      const size = Math.max(b.r, 0.05), count = 4 + Math.floor(Math.random() * 6);
+      runJob({ p: b.mesh.p, t: b.mesh.t, hit: hitLocal, normal: normalLocal, count, size }, (pieces) => {
+        const i = bodies.indexOf(b);
+        if (i < 0 || state !== "broken") return;
+        bodies.splice(i, 1); freeGeo(b.geo);
+        const impact = V.add(b.pos, Q.rot(b.q, hitLocal));
+        for (const pc of pieces) {
+          const nb = makeBody(pc, b.smooth, b.inner, V.add(b.pos, Q.rot(b.q, pc.c)), b.q.slice());
+          nb.home = { c: V.add(b.home.c, pc.c) };
+          nb.v = b.v.slice(); nb.w = b.w.slice();
+          kick(nb, impact, rayDir, 0.7);
+          bodies.push(nb);
+        }
+        for (const o of bodies) if (V.len(V.sub(o.pos, impact)) < 1.2) o.asleep = false;
+        settleT = 0; brokenT = Math.min(brokenT, 1.5);
+        caption(`Broken into ${bodies.length} pieces.`);
+      });
+    }
+  }
+  function kick(b, impact, rayDir, power) {
+    const to = V.sub(b.pos, impact), d = V.len(to), dir = d > 1e-6 ? V.scale(to, 1 / d) : V.norm(rayDir);
+    const fall = 1 / (0.35 + d);
+    const speed = (0.9 + Math.random() * 0.8) * fall * 1.5 * power;
+    b.v = V.add(b.v, V.add(V.add(V.scale(dir, speed), V.scale(rayDir, 0.7 * fall * power)), [0, (0.6 + Math.random() * 0.6) * power, 0]));
+    const spin = (1.5 + Math.random() * 5 * fall) * power, ax = V.norm([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]);
+    b.w = V.add(b.w, V.scale(ax, spin));
+    b.asleep = false; b.sleep = 0;
+  }
+
+  function mend() {
+    if (state !== "broken") return;
+    const pose = objPose();
+    for (const b of bodies) {
+      b.from = { p: b.pos.slice(), q: b.q.slice() };
+      b.to = { p: V.add(pose.p, Q.rot(pose.q, b.home.c)), q: pose.q.slice() };
+      const dist = V.len(V.sub(b.to.p, b.from.p));
+      b.delay = Math.random() * 0.45 + Math.min(dist, 3) * 0.08;
+      b.dur = 0.9 + Math.min(dist, 3) * 0.15;
+      b.lift = 0.25 + Math.min(dist, 3) * 0.18;
+    }
+    state = "mending"; mendT = 0; caption("Mending.");
+  }
+
+  function swap(f) {
+    if (state === "cracking") return;
+    pendingForm = f; swapT = 0; state = "swapping";
+  }
+
+  /* ---------------- physics ---------------- */
+  function step(dt) {
+    for (const b of bodies) {
+      if (b.asleep) continue;
+      b.v[1] -= G * dt;
+      b.pos = V.add(b.pos, V.scale(b.v, dt));
+      const w = b.w;
+      b.q = Q.norm(Q.mul([w[0] * dt * 0.5, w[1] * dt * 0.5, w[2] * dt * 0.5, 1], b.q));
+      // floor contacts: the lowest few vertices under y = 0
+      const q = b.q, P = b.mesh.p;
+      const [x, y, z, s] = q;
+      const r10 = 2 * (x * y + z * s), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * s);
+      let c = [];
+      for (let i = 0; i < P.length; i += 3) {
+        const wy = b.pos[1] + r10 * P[i] + r11 * P[i + 1] + r12 * P[i + 2];
+        if (wy < 0) c.push([wy, i]);
+      }
+      let touching = false;
+      if (c.length) {
+        touching = true;
+        c.sort((a, b2) => a[0] - b2[0]);
+        b.pos[1] -= c[0][0];
+        if (c.length > 4) c = [c[0], c[Math.floor(c.length / 3)], c[Math.floor(2 * c.length / 3)], c[c.length - 1]];
+        for (const [, i] of c) {
+          const r = Q.rot(q, [P[i], P[i + 1], P[i + 2]]);
+          const vp = V.add(b.v, V.cross(b.w, r));
+          if (vp[1] >= 0) continue;
+          const k = b.invM + b.invI * (r[0] * r[0] + r[2] * r[2]);
+          const e = vp[1] < -0.8 ? 0.28 : 0.0;
+          const jn = -(1 + e) * vp[1] / k / c.length * 1.6;
+          b.v[1] += jn * b.invM;
+          b.w = V.add(b.w, V.scale([-r[2], 0, r[0]], b.invI * jn));
+          // friction
+          const vp2 = V.add(b.v, V.cross(b.w, r)), vt = [vp2[0], 0, vp2[2]], vtl = V.len(vt);
+          if (vtl > 1e-6) {
+            const t = V.scale(vt, 1 / vtl);
+            const rt = V.cross(r, t), kt = b.invM + b.invI * V.dot(rt, rt);
+            const jt = Math.min(0.55 * jn, vtl / kt);
+            b.v = V.sub(b.v, V.scale(t, jt * b.invM));
+            b.w = V.sub(b.w, V.scale(rt, jt * b.invI));
+          }
+        }
+      }
+      const lin = touching ? 1 - 1.2 * dt : 1 - 0.02 * dt, ang = touching ? 1 - 2.5 * dt : 1 - 0.05 * dt;
+      b.v = V.scale(b.v, lin); b.w = V.scale(b.w, ang);
+      if (touching && V.len(b.v) < 0.06 && V.len(b.w) < 0.15) { b.sleep += dt; if (b.sleep > 0.4) { b.asleep = true; b.v = [0, 0, 0]; b.w = [0, 0, 0]; } }
+      else b.sleep = 0;
+    }
+  }
+
+  /* ---------------- camera & picking ---------------- */
+  let camYaw = 0.55, camPitch = 0.30, camDist = 6.2, viewProj = null, eye = [0, 0, 0];
+  const TARGET = [0, 1.0, 0], NEAR = 0.1, FAR = 60;
+  function camera() {
+    const asp = W / H;
+    const dist = camDist * Math.max(1, 1.15 / asp);
+    eye = [TARGET[0] + Math.sin(camYaw) * Math.cos(camPitch) * dist, TARGET[1] + Math.sin(camPitch) * dist, TARGET[2] + Math.cos(camYaw) * Math.cos(camPitch) * dist];
+    viewProj = M4.mul(M4.persp(38 * Math.PI / 180, asp, NEAR, FAR), M4.look(eye, TARGET, [0, 1, 0]));
+  }
+  function ray(cx, cy) {
+    const inv = M4.invert(viewProj), x = cx / innerWidth * 2 - 1, y = 1 - cy / innerHeight * 2;
+    const un = (z) => { const v = [x, y, z, 1], o = [0, 0, 0, 0]; for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) o[i] += inv[k * 4 + i] * v[k]; return [o[0] / o[3], o[1] / o[3], o[2] / o[3]]; };
+    const a = un(-1), b = un(1);
+    return { o: a, d: V.norm(V.sub(b, a)) };
+  }
+  function hitTest(o, d, mesh, pos, q, scale) {
+    const qi = Q.conj(q);
+    const lo = V.scale(Q.rot(qi, V.sub(o, pos)), 1 / scale), ld = Q.rot(qi, d);
+    const h = Fracture.raycast(mesh, lo, ld);
+    if (!h) return null;
+    const P = mesh.p, T = mesh.t, k = 4 * h.tri;
+    const a = 3 * T[k], b = 3 * T[k + 1], c = 3 * T[k + 2];
+    const n = V.norm(V.cross([P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]]));
+    return { t: h.t * scale, local: V.add(lo, V.scale(ld, h.t)), normal: n, ld };
+  }
+  function hitForm(o, d) {
+    const pose = objPose(); let best = null;
+    form.parts.forEach((m, part) => {
+      const h = hitTest(o, d, m, pose.p, pose.q, objScale);
+      if (h && (!best || h.t < best.t)) { h.part = part; best = h; }
+    });
+    return best;
+  }
+  function pick(cx, cy) {
+    const { o, d } = ray(cx, cy);
+    if (state === "whole") {
+      const h = hitForm(o, d);
+      return h ? { target: null, h, d } : null;
+    }
+    if (state === "broken") {
+      let best = null;
+      for (const b of bodies) {
+        if (b.busy) continue;
+        // cheap sphere test first
+        const oc = V.sub(b.pos, o), t = V.dot(oc, d);
+        if (V.dot(oc, oc) - t * t > b.r * b.r) continue;
+        const h = hitTest(o, d, b.mesh, b.pos, b.q, 1);
+        if (h && (!best || h.t < best.h.t)) best = { target: b, h, d };
+      }
+      return best;
+    }
+    return null;
+  }
+  function strikeAt(cx, cy) {
+    const p = pick(cx, cy);
+    if (!p) return false;
+    strike(p.target, p.h.local, p.h.normal, p.d, p.h.part);
+    return true;
+  }
+  function strikeRandom() {
+    // aim at the form from the camera, a little off centre
+    for (let i = 0; i < 30; i++) {
+      const pose = objPose();
+      const aim = V.add(pose.p, [(Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9]);
+      const d = V.norm(V.sub(aim, eye));
+      const h = hitForm(eye, d);
+      if (h) { strike(null, h.local, h.normal, d, h.part); return; }
+    }
+  }
+
+  /* ---------------- input ---------------- */
+  let down = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    down = { x: e.clientX, y: e.clientY, yaw: camYaw, pitch: camPitch, moved: false };
+    idleT = -12;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (down) {
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
+      if (!down.moved && Math.hypot(dx, dy) > 6) { down.moved = true; canvas.classList.add("drag"); }
+      if (down.moved) { camYaw = down.yaw - dx * 0.006; camPitch = clamp(down.pitch + dy * 0.004, 0.05, 1.2); }
+    } else if (e.pointerType === "mouse") canvas.classList.toggle("hot", !!pick(e.clientX, e.clientY));
+  });
+  const up = (e) => {
+    if (down && !down.moved) strikeAt(e.clientX, e.clientY);
+    down = null; canvas.classList.remove("drag");
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", () => { down = null; canvas.classList.remove("drag"); });
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); camDist = clamp(camDist * Math.exp(e.deltaY * 0.001), 3.5, 11); idleT = -12; }, { passive: false });
+
+  const newForm = () => { idleT = -12; swap(nextForm()); };
+  const doMend = () => { idleT = -12; mend(); };
+  const enemy = () => { idleT = -12; swap(form && form.enemy ? nextForm() : nextForm("enemy")); };
+  document.getElementById("b-new").onclick = newForm;
+  document.getElementById("b-mend").onclick = doMend;
+  document.getElementById("b-enemy").onclick = enemy;
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { if (parent !== window) parent.postMessage("museum:close", location.origin); return; }
+    const k = e.key.toLowerCase();
+    if (k === "n") newForm();
+    else if (k === "m") doMend();
+    else if (k === "e") enemy();
+    else if (k === " ") { e.preventDefault(); idleT = -12; if (state === "whole") strikeRandom(); else if (state === "broken") mend(); }
+  });
+
+  /* ---------------- frame ---------------- */
+  function update(dt) {
+    idleT += dt;
+    if (!reduced && (state === "whole" || state === "cracking")) objYaw += dt * (state === "whole" ? 0.22 : 0);
+    if (!reduced) bob += dt * 1.1;
+
+    if (state === "whole" && autoplay && idleT > 4) { idleT = 0; strikeRandom(); }
+
+    if (state === "broken") {
+      brokenT += dt;
+      let acc = Math.min(dt, 0.1);
+      while (acc > 1e-6) { const h = Math.min(DT, acc); step(h); acc -= h; }
+      if (bodies.every((b) => b.asleep)) settleT += dt; else settleT = 0;
+      if (autoplay && idleT > 0 && (settleT > 2.2 || brokenT > 9)) { idleT = 0; mend(); }
+    }
+
+    if (state === "mending") {
+      mendT += dt;
+      let done = true;
+      for (const b of bodies) {
+        const t = clamp((mendT - b.delay) / b.dur, 0, 1), k = ease(t);
+        if (t < 1) done = false;
+        b.pos = V.lerp(b.from.p, b.to.p, k); b.pos[1] += Math.sin(Math.PI * k) * b.lift;
+        b.q = Q.slerp(b.from.q, b.to.q, k);
+      }
+      if (done) {
+        for (const b of bodies) freeGeo(b.geo);
+        bodies = []; state = "whole"; cycles++;
+        caption();
+        if (autoplay && idleT > 0) { idleT = 1.5; if (cycles >= 1) { swapT = 0; pendingForm = nextForm(); state = "swapping"; } }
+      }
+    }
+
+    if (state === "swapping") {
+      swapT += dt;
+      if (pendingForm) {
+        const t = clamp(swapT / 0.35, 0, 1), s = 1 - ease(t);
+        objScale = s; for (const b of bodies) b.scale = s;
+        if (t >= 1) { setForm(pendingForm); pendingForm = null; swapT = 0; objScale = 0; state = "swapping"; }
+      } else {
+        const t = clamp(swapT / 0.6, 0, 1);
+        objScale = Math.max(0.001, backOut(t));
+        if (t >= 1) { objScale = 1; state = "whole"; idleT = Math.min(idleT, 0.5); caption(); }
+      }
+    }
+    if (shudder > 0) shudder = Math.max(0, shudder - dt * 3);
+  }
+
+  function shadowsData() {
+    const out = [];
+    const add = (p, r) => {
+      const h = Math.max(p[1], 0);
+      const a = 0.22 * clamp(1 - h / 3.2, 0, 1);
+      if (a <= 0) return;
+      out.push(p[0] + 0.25 * h, p[2] - 0.2 * h, r * (1.05 + 0.35 * h), a);
+    };
+    if (state === "whole" || state === "cracking" || (state === "swapping" && !bodies.length)) {
+      const pose = objPose(); add(pose.p, 0.95 * objScale);
+    } else for (const b of bodies) add(b.pos, b.r * 0.9 * b.scale);
+    return new Float32Array(out);
+  }
+
+  function draw() {
+    resize(); camera();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, W, H);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.clearBufferfv(gl.COLOR, 0, [...WALL, 1]);
+    gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+    gl.clearBufferfv(gl.DEPTH, 0, [1]);
+
+    // contact shadows on the floor
+    const sd = shadowsData();
+    if (sd.length) {
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
+      gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(shade.p);
+      gl.uniformMatrix4fv(shade.u.uVP, false, viewProj); gl.uniform3fv(shade.u.uInk, INK);
+      gl.bindBuffer(gl.ARRAY_BUFFER, shadowBuf); gl.bufferData(gl.ARRAY_BUFFER, sd, gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(shadowVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sd.length / 4);
+      gl.disable(gl.BLEND);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    }
+
+    // solids
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.useProgram(solid.p);
+    gl.uniformMatrix4fv(solid.u.uVP, false, viewProj);
+    gl.uniform3fv(solid.u.uOuter, PLASTER);
+    if (state === "whole" || state === "cracking" || (state === "swapping" && !bodies.length)) {
+      const pose = objPose();
+      if (shudder > 0) pose.p = V.add(pose.p, V.scale([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], 0.035 * shudder));
+      gl.uniform3fv(solid.u.uInner, form.inner);
+      gl.uniform1f(solid.u.uId, 1);
+      gl.uniformMatrix4fv(solid.u.uM, false, M4.model(pose.q, pose.p, Math.max(objScale, 0.001)));
+      for (const g of formGeo) { gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.count); }
+    } else {
+      for (const b of bodies) {
+        gl.uniform3fv(solid.u.uInner, b.inner);
+        gl.uniform1f(solid.u.uId, 1 + (b.id % 120));
+        gl.uniformMatrix4fv(solid.u.uM, false, M4.model(b.q, b.pos, Math.max(b.scale, 0.001)));
+        gl.bindVertexArray(b.geo.vao); gl.drawArrays(gl.TRIANGLES, 0, b.geo.count);
+      }
+    }
+    gl.bindVertexArray(null);
+
+    // ink pass to the screen
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(ink.p);
+    [[texCol, "uCol"], [texNid, "uNid"], [texDep, "uDep"]].forEach(([t, n], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(ink.u[n], i); });
+    const px = Math.max(1, dpr * 0.85);
+    gl.uniform2f(ink.u.uPx, px / W, px / H);
+    gl.uniform1f(ink.u.uNear, NEAR); gl.uniform1f(ink.u.uFar, FAR);
+    gl.uniform3fv(ink.u.uInk, INK);
+    gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05); last = now;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+
+  const start = params.get("form");
+  setForm(start === "enemy" ? makeEnemy() : start && +start >= 4 ? makePolyhedron(+start) : nextForm());
+  if (start === "enemy") formCount = 1;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

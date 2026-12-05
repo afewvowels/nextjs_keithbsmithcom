@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ember</title>
+<!--
+  Ember: a ball of embers on a plinth, burning in a real-time 2D fire simulation (WebGL2).
+  Stable fluids on a ~260-row grid: semi-Lagrangian velocity, MacCormack scalars (fuel, heat,
+  soot, reaction rate), buoyancy, vorticity confinement, noise turbulence, combustion with gas
+  expansion (the billows), a Jacobi pressure solve, and the orb as a solid obstacle (its cracks turn slowly: 3D noise on a spinning sphere). Drawn as
+  glowing soot (blackbody-ish ramp) over gray smoke, then HDR bloom from the mip chain.
+  Hand-written, no build step: this file is the source. Escape posts "museum:close".
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0a0a; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e9e2d6;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { cursor: pointer; }
+  #ov { pointer-events: none; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8a857b; }
+  .title b { color: #e9e2d6; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; max-width: calc(50vw - 150px); }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #8a857b; max-width: 34em; }
+  .knobs { position: fixed; top: 14px; right: 14px; width: 230px; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px;
+           align-items: center; font-size: 12px; color: #a19b90; background: rgba(11,10,10,.55); padding: 10px 12px 12px;
+           border: 1px solid rgba(233,226,214,.14); border-radius: 10px; }
+  .knobs input { width: 100%; accent-color: #c8642c; margin: 0; }
+  .knobs .row { display: contents; }
+  .btns { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px; }
+  .btns button { flex: 1; font: inherit; font-size: 12px; color: #e9e2d6; background: transparent; border: 1.5px solid rgba(233,226,214,.25);
+                 border-radius: 999px; padding: 5px 10px; cursor: pointer; }
+  .btns button:hover { border-color: #e9e2d6; }
+  .btns button i { font-style: normal; color: #8a857b; font-size: 11px; margin-right: 5px; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #6e6a62; text-align: right; }
+  @media (max-width: 640px) {
+    .knobs { left: 10px; right: 10px; width: auto; top: 40px; }
+    .hint { display: none; }
+    .caption { right: 22px; max-width: none; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #8a857b; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A ball of embers burning above a plinth. Drag through the flames to waft them, click to stoke the fire."></canvas>
+<canvas id="ov" aria-hidden="true"></canvas>
+<div class="hud title"><b>Ember</b> · fire simulation, live</div>
+<div class="knobs" role="group" aria-label="Fire">
+  <label for="k-fuel">Fuel</label><input id="k-fuel" type="range" min="0.2" max="3" step="0.1" value="1.4">
+  <label for="k-billow">Billow</label><input id="k-billow" type="range" min="0" max="3" step="0.1" value="1.2">
+  <label for="k-lift">Lift</label><input id="k-lift" type="range" min="60" max="300" step="10" value="160">
+  <label for="k-swirl">Swirl</label><input id="k-swirl" type="range" min="0" max="8" step="0.1" value="2">
+  <label for="k-turb">Turbulence</label><input id="k-turb" type="range" min="0" max="400" step="10" value="160">
+  <label for="k-smoke">Smoke</label><input id="k-smoke" type="range" min="0" max="3" step="0.1" value="1.2">
+  <label for="k-spin">Spin</label><input id="k-spin" type="range" min="0" max="1.5" step="0.05" value="0.25">
+  <div class="btns"><button id="b-stoke" type="button"><i>S</i>Stoke</button><button id="b-relight" type="button"><i>R</i>Relight</button></div>
+</div>
+<div class="hud caption"><h1 id="name">Ember</h1><p id="desc">Fuel boils off the orb, burns, swells and rises, and cools into smoke.</p></div>
+<div class="hud hint">Drag through the flames to waft them · click to stoke</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+<script>
+"use strict";
+(() => {
+const cv = document.getElementById("gl"), ov = document.getElementById("ov");
+const gl = cv.getContext("webgl2", { alpha: false, antialias: false });
+const fail = (m) => { const f = document.getElementById("fail"); f.textContent = m; f.style.display = "grid"; };
+if (!gl) return fail("This piece needs WebGL 2.");
+if (!gl.getExtension("EXT_color_buffer_float")) return fail("This piece needs a graphics card that can draw into float textures.");
+
+/* ---------- the grid ---------- */
+const H = 260, RAD = 24, CY = 0.2;   // rows; orb radius (cells); orb centre, fraction of height from the bottom
+let W = 340;                          // columns: set from the window's shape
+
+const VS = "#version 300 es\nin vec2 p;out vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0,1);}";
+const HD = `#version 300 es
+precision highp float;in vec2 uv;out vec4 o;
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+1.),f.x),f.y);}
+float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float vn3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+1.),f.x),f.y),f.z);}
+uniform vec2 res;uniform float time;
+const float RAD=${RAD.toFixed(1)};
+vec2 CEN(){return vec2(res.x*.5,res.y*${CY});}
+float inS(vec2 p){return step(length(p-CEN()),RAD);}
+/* where fuel boils off: a thin shell round the orb, a little stronger on top, flickering */
+float srcW(vec2 p){vec2 q=p-CEN();float d=length(q)-RAD;if(d<0.||d>5.)return 0.;vec2 n=q/length(q);float w=exp(-d*.5)*(.6+.4*n.y);return w*(.2+1.5*vn(n*4.+vec2(time*2.,-time*3.)));}
+`;
+const N = "uniform vec2 px;";
+const S = (a) => `vec4 L=texture(${a},uv-vec2(px.x,0)),R=texture(${a},uv+vec2(px.x,0)),B=texture(${a},uv-vec2(0,px.y)),T=texture(${a},uv+vec2(0,px.y));`;
+
+function prog(fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, HD + fs]]) {
+    const sh = gl.createShader(t);
+    gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+
+/* Scalars live in one RGBA texture: r = fuel, g = heat, b = soot/smoke, a = reaction rate */
+let P;
+try { P = {
+  /* semi-Lagrangian advection (velocity, and the two MacCormack half-steps) */
+  adv: prog(N + "uniform sampler2D vel,src;uniform float dt;uniform vec4 diss;void main(){vec2 v=texture(vel,uv).xy;o=texture(src,uv-dt*v*px)*diss;}"),
+  /* MacCormack correction, clamped to the neighbours it came from so it stays stable */
+  mac: prog(N + "uniform sampler2D vel,src,hat,bak;uniform float dt;uniform vec4 diss;void main(){vec2 v=texture(vel,uv).xy;vec2 b=uv-dt*v*px;vec2 c=b*res-.5;ivec2 i=ivec2(floor(c));ivec2 m=ivec2(res)-1;vec4 a0=texelFetch(src,clamp(i,ivec2(0),m),0),a1=texelFetch(src,clamp(i+ivec2(1,0),ivec2(0),m),0),a2=texelFetch(src,clamp(i+ivec2(0,1),ivec2(0),m),0),a3=texelFetch(src,clamp(i+ivec2(1,1),ivec2(0),m),0);vec4 lo=min(min(a0,a1),min(a2,a3)),hi=max(max(a0,a1),max(a2,a3));vec4 r=texture(hat,uv)+.5*(texture(src,uv)-texture(bak,uv));o=clamp(r,lo,hi)*diss;}"),
+  /* emit fuel, burn it into heat and soot; burning speeds up once it is hot */
+  scl: prog("uniform sampler2D src;uniform float stoke,fuel,dt;void main(){vec4 s=texture(src,uv);vec2 p=uv*res;float w=srcW(p)*(1.+stoke*1.8);s.r+=w*fuel*dt*10.;s.g=max(s.g,w*.5);float k=.7+2.8*smoothstep(.15,.6,s.g);float b=min(s.r,s.r*k*dt);s.r-=b;s.g+=b*.9;s.b+=b*.7;s.a=b/dt;o=s*(1.-inS(p));}"),
+  crl: prog(N + "uniform sampler2D vel;void main(){" + S("vel") + "o=vec4(.5*((R.y-L.y)-(T.x-B.x)),0,0,1);}"),
+  /* forces: vorticity confinement, buoyancy, turbulence, the pointer; the orb is solid */
+  frc: prog(N + "uniform sampler2D vel,sc,cu;uniform float dt,eps,turb,stoke,lift;uniform vec4 mouse;void main(){vec2 v=texture(vel,uv).xy;vec4 s=texture(sc,uv);vec2 p=uv*res;" + S("cu") + "float C=texture(cu,uv).x;vec2 f=.5*vec2(abs(T.x)-abs(B.x),abs(R.x)-abs(L.x));f/=length(f)+1e-4;f*=eps*C;f.y*=-1.;v+=f*dt;float heat=s.g+s.r*.2;v.y+=(heat*lift*(1.+stoke*.7)-s.b*.4)*dt;float n=vn(p*.028+vec2(0,-time*1.6))-.5,m=vn(p*.028+vec2(17.,-time*1.6))-.5;float n2=vn(p*.07+vec2(5,-time*3.))-.5;v+=vec2(n+n2*.4,m*.5)*turb*(min(heat,1.2)+min(s.b,1.)*.15)*dt;v.y+=srcW(p)*25.*dt;vec2 d=p-mouse.xy*res;v+=mouse.zw*exp(-dot(d,d)/300.);if(p.x<1.||p.x>res.x-1.||p.y<1.)v=vec2(0);v*=1.-inS(p);o=vec4(v,0,1);}"),
+  /* divergence, minus the gas expansion of burning (the billows) */
+  dvg: prog(N + "uniform sampler2D vel,sc;uniform float expand;void main(){" + S("vel") + "o=vec4(.5*(R.x-L.x+T.y-B.y)-expand*min(texture(sc,uv).a,6.)*.35,0,0,1);}"),
+  jac: prog(N + "uniform sampler2D pr,dv;void main(){" + S("pr") + "o=vec4((L.x+R.x+B.x+T.x-texture(dv,uv).x)*.25,0,0,1);}"),
+  grd: prog(N + "uniform sampler2D pr,vel;void main(){" + S("pr") + "vec2 v=texture(vel,uv).xy-.5*vec2(R.x-L.x,T.x-B.x);v*=1.-inS(uv*res);o=vec4(v,0,1);}"),
+  /* the picture, in linear HDR: glowing soot over gray smoke, and the charred orb lit by its fire */
+  dsp: prog("uniform sampler2D sc;uniform float smoke,spin;uniform vec2 view;vec3 fire(vec4 s){float T=max(s.g,0.);float dens=s.b*1.1+s.a*.25+s.r*.15;vec3 col=vec3(1.,.28+.6*smoothstep(.35,1.3,T),.05+.55*smoothstep(1.,2.,T));float I=dens*smoothstep(.24,.62,T)*(.25+2.5*T*T);return col*I;}void main(){vec2 p=uv*res;vec2 q=p-CEN();float r=length(q)/RAD;vec3 c;vec4 s=texture(sc,uv);float aa=res.y/view.y*1.5;if(r<1.+aa/RAD){vec2 n=q/RAD;float z=sqrt(max(1.-min(r,1.)*min(r,1.),0.));float ang=atan(q.y,q.x);float lit=0.;for(int i=-3;i<=3;i++){float a=ang+float(i)*.24;vec4 g=texture(sc,(CEN()+vec2(cos(a),sin(a))*(RAD+7.))/res);lit+=g.g*.5+g.b*.15;}lit/=7.;float rim=pow(1.-z,2.2);c=vec3(.03,.026,.024)*(.5+.5*z);c+=vec3(1.,.38,.09)*lit*(.06+rim*1.5);vec3 P=vec3(n,z);float ca=cos(.35),sa=sin(.35);P.yz=mat2(ca,-sa,sa,ca)*P.yz;float sp=time*spin;float cs=cos(sp),ss=sin(sp);P.xz=mat2(cs,-ss,ss,cs)*P.xz;float f=vn3(P*3.)*.55+vn3(P*6.5+3.)*.3+vn3(P*13.+7.)*.15;float ridge=1.-abs(f*2.-1.);float crack=smoothstep(.9,.985,ridge);float pulse=.6+.4*vn3(P*2.+vec3(time*.5,time*.2,0.));c+=vec3(1.,.3,.04)*crack*pulse*(.5+lit)*1.6*(.35+.65*z);}if(r>=1.-aa/RAD){float dS=length(q)-RAD;float T=max(s.g,0.);float a=(1.-exp(-s.b*.4*smoke))*.9;float det=.8+.4*vn(p*.09+vec2(0.,-time*.6));vec3 sc2=vec3(.15,.14,.135)*det+vec3(.4,.17,.05)*smoothstep(.05,.5,T);vec3 out2=mix(vec3(.045,.04,.04),sc2,a);out2+=fire(s)*(.25+.75*smoothstep(0.,7.,dS));float e=smoothstep(-aa,aa,length(q)-RAD);c=r<1.+aa/RAD&&r>1.-aa/RAD?mix(c,out2,e):out2;}o=vec4(c,1);}"),
+  /* bloom from the mip chain, then tone-map */
+  fin: prog("uniform sampler2D hdr;vec3 bl(float l){vec2 o=1./vec2(textureSize(hdr,int(l)));return .25*(textureLod(hdr,uv+vec2(o.x,o.y),l).rgb+textureLod(hdr,uv+vec2(-o.x,o.y),l).rgb+textureLod(hdr,uv+vec2(o.x,-o.y),l).rgb+textureLod(hdr,uv-o,l).rgb);}void main(){vec3 c=texture(hdr,uv).rgb;vec3 b=bl(2.)*.45+bl(3.)*.35+bl(4.)*.3+bl(5.)*.2;c+=b*.35;c=1.-exp(-c*1.5);c=pow(c,vec3(1.08));o=vec4(c,1);}"),
+}; } catch (e) { console.warn(e); return fail("This graphics card could not build the fire shaders."); }
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+const made = [];
+function fbo(w, h, mip) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  const f = { tex, fb, w, h }; made.push(f); return f;
+}
+function dbl() { let a = fbo(W, H), b = fbo(W, H); return { get r() { return a; }, get w() { return b; }, swap() { const t = a; a = b; b = t; } }; }
+
+let vel, sc, pr, cu, dv, t1, t2, hdr, px, res;
+/** (Re)build everything for the window's current shape: the grid keeps 260 rows and
+    takes as many columns as the window is wide */
+function setup() {
+  made.forEach((f) => { gl.deleteTexture(f.tex); gl.deleteFramebuffer(f.fb); });
+  made.length = 0;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const cw = Math.max(1, Math.round(innerWidth * dpr)), ch = Math.max(1, Math.round(innerHeight * dpr));
+  cv.width = ov.width = cw; cv.height = ov.height = ch;
+  W = Math.max(180, Math.min(620, Math.round(H * cw / ch)));
+  vel = dbl(); sc = dbl(); pr = dbl();
+  cu = fbo(W, H); dv = fbo(W, H); t1 = fbo(W, H); t2 = fbo(W, H); hdr = fbo(cw, ch, true);
+  px = [1 / W, 1 / H]; res = [W, H];
+  drawPlinth();
+}
+
+function run(Q, tg, un) {
+  gl.useProgram(Q.p);
+  let k = 0;
+  for (const n in un) {
+    const v = un[n], l = Q.u[n];
+    if (l == null) continue;
+    if (v && v.tex) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(l, k++); }
+    else if (typeof v === "number") gl.uniform1f(l, v);
+    else if (v.length === 2) gl.uniform2fv(l, v);
+    else gl.uniform4fv(l, v);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.fb : null);
+  if (tg) gl.viewport(0, 0, tg.w, tg.h); else gl.viewport(0, 0, cv.width, cv.height);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ---------- the line-drawn plinth under the orb ---------- */
+function drawPlinth() {
+  const o = ov.getContext("2d"), k = ov.height / H;   // pixels per cell
+  o.clearRect(0, 0, ov.width, ov.height);
+  const cx = ov.width / 2, sy = ov.height * (1 - CY), sr = RAD * k;
+  o.lineWidth = Math.max(1, k * 0.6);
+  o.strokeStyle = "rgba(233,226,214,0.28)";
+  o.beginPath(); o.arc(cx, sy, sr, 0, Math.PI * 2); o.stroke();
+  o.fillStyle = "#0b0a0a"; o.strokeStyle = "rgba(233,226,214,0.7)";
+  const pt = sy + sr + 7 * k;
+  o.beginPath(); o.ellipse(cx, pt + 2 * k, 11 * k, 2 * k, 0, 0, Math.PI * 2); o.fill(); o.stroke();
+  o.fillRect(cx - 47 * k, pt + 5.5 * k, 94 * k, 6 * k); o.strokeRect(cx - 47 * k, pt + 5.5 * k, 94 * k, 6 * k);
+  o.strokeRect(cx - 43 * k, pt + 11.5 * k, 86 * k, 80 * k);
+  o.setLineDash([k, 2 * k]);
+  o.beginPath(); o.moveTo(cx, pt); o.lineTo(cx, sy + sr + 2 * k); o.stroke();
+  o.setLineDash([]);
+}
+
+/* ---------- controls ---------- */
+const ctl = { fuel: 1.4, expand: 1.2, lift: 160, eps: 2, turb: 160, smoke: 1.2, spin: 0.25 };
+[["k-fuel", "fuel"], ["k-billow", "expand"], ["k-lift", "lift"], ["k-swirl", "eps"], ["k-turb", "turb"], ["k-smoke", "smoke"], ["k-spin", "spin"]].forEach(([id, k]) => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => (ctl[k] = +el.value));
+});
+let stoke = 0, time = 0, mouse = [0, 0, 0, 0], last = null, down = false;
+const relight = () => [vel, sc, pr].forEach((d) => [d.r, d.w].forEach((f) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }));
+document.getElementById("b-stoke").addEventListener("click", () => (stoke = 1));
+document.getElementById("b-relight").addEventListener("click", relight);
+
+cv.addEventListener("pointerdown", (e) => { stoke = 1; down = true; last = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointerup", () => { down = false; });
+cv.addEventListener("pointermove", (e) => {
+  const r = cv.clientWidth, h = cv.clientHeight;
+  if (last) {
+    const dx = ((e.clientX - last[0]) / r) * W, dy = (-(e.clientY - last[1]) / h) * H;
+    mouse = [e.clientX / r, 1 - e.clientY / h, dx * (down ? 12 : 6), dy * (down ? 12 : 6)];
+  }
+  last = [e.clientX, e.clientY];
+});
+cv.addEventListener("pointerleave", () => (last = null));
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { parent.postMessage("museum:close", location.origin); return; }
+  const k = e.key.toLowerCase();
+  if (k === "s" || k === " ") { e.preventDefault(); stoke = 1; }
+  else if (k === "r") relight();
+});
+let rt;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+
+/* ---------- the step ---------- */
+const dt = 1 / 60, one = [1, 1, 1, 1];
+function step() {
+  time += dt; stoke *= 0.97;
+  run(P.crl, cu, { vel: vel.r, px });
+  run(P.frc, vel.w, { vel: vel.r, sc: sc.r, cu, px, res, time, dt, eps: ctl.eps, turb: ctl.turb, stoke, lift: ctl.lift, mouse }); vel.swap();
+  mouse = [0, 0, 0, 0];
+  run(P.dvg, dv, { vel: vel.r, sc: sc.r, px, expand: ctl.expand });
+  for (let i = 0; i < 30; i++) { run(P.jac, pr.w, { pr: pr.r, dv, px }); pr.swap(); }
+  run(P.grd, vel.w, { pr: pr.r, vel: vel.r, px, res }); vel.swap();
+  run(P.adv, vel.w, { vel: vel.r, src: vel.r, px, dt, diss: [0.997, 0.997, 1, 1] }); vel.swap();
+  run(P.adv, t1, { vel: vel.r, src: sc.r, px, dt, diss: one });
+  run(P.adv, t2, { vel: vel.r, src: t1, px, dt: -dt, diss: one });
+  run(P.mac, sc.w, { vel: vel.r, src: sc.r, hat: t1, bak: t2, px, res, dt, diss: [0.994, 0.968, 0.994, 1] }); sc.swap();
+  run(P.scl, sc.w, { src: sc.r, res, time, stoke, fuel: ctl.fuel, dt }); sc.swap();
+}
+function frame() {
+  step();
+  run(P.dsp, hdr, { sc: sc.r, res, time, smoke: ctl.smoke, spin: ctl.spin, view: [cv.width, cv.height] });
+  gl.bindTexture(gl.TEXTURE_2D, hdr.tex); gl.generateMipmap(gl.TEXTURE_2D);
+  run(P.fin, null, { hdr });
+  requestAnimationFrame(frame);
+}
+
+setup();
+/* light it before the first frame shows, so it opens already burning */
+for (let i = 0; i < 90; i++) step();
+cv.focus();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -37,9 +37,13 @@ ART.arena=`<rect width="100" height="100" fill="${C.slate}"/><path d="M50 20 L90
 
 ART.beams=`<rect width="100" height="100" fill="${C.ink}"/><path d="M12 62 C30 50, 40 74, 58 58 S80 40, 88 44" fill="none" stroke="${C.rust}" stroke-width="7" stroke-linecap="round" opacity=".55"/><path d="M12 62 C30 50, 40 74, 58 58 S80 40, 88 44" fill="none" stroke="${C.paper}" stroke-width="1.6" stroke-linecap="round"/><path d="M12 30 ${[...Array(12)].map((_,i)=>`Q${16+i*6} ${i%2?22:38} ${19+i*6} 30`).join(" ")}" fill="none" stroke="${C.sage}" stroke-width="1.3"/><path d="M12 30 H86" stroke="${C.paper}" stroke-width=".9"/><circle cx="88" cy="44" r="4" fill="${C.ochre}"/>${[[94,36],[95,50],[86,34]].map(([x,y])=>`<path d="M88 44 L${x} ${y}" stroke="${C.ochre}" stroke-width="1"/>`).join("")}<path d="M12 84 H86" stroke="${C.plum}" stroke-width="5" stroke-linecap="round" opacity=".8"/><path d="M12 84 H86" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>`;
 
+ART.shatter=`<rect width="100" height="100" fill="${C.paper}"/><g stroke="${C.ink}" stroke-width="1.5" stroke-linejoin="round"><path d="M28 34 L46 24 L50 44 L32 52 Z" fill="#fdfcf9"/><path d="M46 24 L53 28 L56 46 L50 44 Z" fill="${C.rust}"/><path d="M60 30 L78 38 L74 60 L62 54 Z" fill="#fdfcf9"/><path d="M60 30 L62 54 L57 51 L56 34 Z" fill="${C.rust}"/><path d="M30 60 L52 57 L64 66 L46 80 L28 72 Z" fill="#fdfcf9"/><path d="M30 60 L52 57 L51 53 L32 56 Z" fill="${C.rust}"/><path d="M82 20 L88 24 L83 28 Z" fill="${C.rust}"/><path d="M16 42 L22 40 L20 46 Z" fill="#fdfcf9"/><path d="M78 70 L84 72 L80 76 Z" fill="${C.rust}"/><path d="M70 14 L73 17 L69 18 Z" fill="#fdfcf9"/></g><path d="M10 88 H90" stroke="${C.ink}" stroke-width="1.5"/>`;
+
 export { ART };
 
 /** Full SVG markup for a plate, for places that inject it as HTML */
 export function artSvg(key: string, attrs = ""): string {
   return `<svg viewBox="0 0 100 100" aria-hidden="true" ${attrs}>${ART[key] ?? ""}</svg>`;
 }
+
+ART.ember=`<rect width="100" height="100" fill="${C.ink}"/><path d="M50 12 C58 26 70 30 68 46 C74 40 74 34 73 30 C82 42 82 58 72 66 L28 66 C18 58 18 42 27 30 C26 36 28 42 32 46 C30 32 42 26 50 12 Z" fill="${C.rust}"/><path d="M50 30 C55 40 62 44 60 54 L40 54 C38 44 45 40 50 30 Z" fill="${C.yellow}"/><circle cx="50" cy="64" r="15" fill="#3a332d" stroke="${C.paper}" stroke-width="1.4"/><path d="M42 58 L47 63 L45 69 M53 57 L55 64 L60 66 M49 72 L54 70" fill="none" stroke="${C.ochre}" stroke-width="1.3" stroke-linecap="round"/><path d="M30 88 H70" stroke="${C.paper}" stroke-width="1.5"/><path d="M44 82 Q50 86 56 82" fill="none" stroke="${C.paper}" stroke-width="1.2"/>`;

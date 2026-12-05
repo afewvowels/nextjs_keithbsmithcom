@@ -6,6 +6,7 @@
  * - A gallery has 6 wall slots (two per wall), plus 2 floor-plinth slots when
  *   `floorPlinths` is on.
  * - Any wall slot listed in `plinths` shows a plinth against the wall instead of a frame.
+ *   A work on a plinth is sealed in a snowglobe, or burns on it if its `vessel` is "flame".
  * - `works[i]` is the id of the work in slot i, or null for a reserved spot.
  */
 
@@ -34,6 +35,9 @@ export type Work = {
   label: string[];
   notes?: string;
   links?: Link[];
+  /** What a work on a plinth stands in: a snowglobe (the default), or "flame", the burning
+      orb from lib/flame.ts */
+  vessel?: "globe" | "flame";
   /** A browser-playable piece, served from public/ and opened in the screening room */
   play?: { src: string; title: string; needs?: string };
   /** A catalogue work (like WePlay) lists a whole body of work in its panel */
@@ -182,6 +186,41 @@ export const WORKS: Record<string, Work> = {
       needs: "Point to aim, click to fire again. Keys 1 to 6 change the beam.",
     },
   },
+  shatter: {
+    id: "shatter",
+    title: "Shatter",
+    catalogue: "Voronoi fracture study",
+    medium: "2026 · JavaScript, WebGL2 · worked out live in the browser",
+    art: "shatter",
+    tag: "Interactive, WebGL",
+    label: [
+      "A solid hangs in the air: an irregular polyhedron with a different number of faces every time, no two of them alike, or now and then the purple monkey from Assignment 04. Click it and it breaks where you hit it, into small chips near the blow and bigger slabs further off.",
+      "Nothing is baked. Each break is a fresh Voronoi fracture: seeds crowd round the spot you clicked, the solid is carved into one closed cell per seed, and the pieces fall under a small hand-written physics step. Click a piece to break it again. Left alone, it mends itself and hangs up a new form.",
+    ],
+    play: {
+      src: "/games/shatter/index.html",
+      title: "Shatter",
+      needs: "Click the form to break it, click a piece to break it again, drag to turn. N for a new form, M to mend.",
+    },
+  },
+  ember: {
+    id: "ember",
+    title: "Ember",
+    catalogue: "Pyro study",
+    medium: "2026 · JavaScript, WebGL2 · a fire simulation running live in the browser",
+    art: "ember",
+    vessel: "flame",
+    tag: "Interactive, WebGL",
+    label: [
+      "A ball of embers floats above its plinth and burns. On the plinth it is a drawing; press Play and it catches for real.",
+      "The real fire is a small fluid simulation, worked out sixty times a second on the graphics card: fuel boils off the surface, burns into heat, swells and rises, curls into eddies, and cools into soot that glows white, then yellow, then orange, then drifts away as smoke. Nothing repeats. Drag through the flames to waft them, or stoke the fire and watch it roar.",
+    ],
+    play: {
+      src: "/games/ember/index.html",
+      title: "Ember",
+      needs: "Drag through the fire to waft it, click to stoke it. The sliders set the fuel, the billow and the smoke.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -200,7 +239,7 @@ export const GALLERIES: Gallery[] = [
     number: "02",
     name: "3D & Animation",
     summary: "Modelling, rendering and medical animation.",
-    works: [null, null, null, null, null, null],
+    works: [null, "shatter", null, null, "ember", null],
     plinths: [1, 4],
     plan: { x: 310, y: 20, w: 270, h: 120 },
   },
@@ -258,7 +297,7 @@ export function reservedWork(g: Gallery, i: number): Work {
     medium: "Open spot",
     art: "",
     tag: plinth ? "For an object" : "",
-    label: [plinth ? "This plinth is waiting for an object." : "This frame is waiting for a work."],
+    label: [plinth ? "An empty snowglobe, waiting for an object to seal inside." : "This frame is waiting for a work."],
   };
 }
 

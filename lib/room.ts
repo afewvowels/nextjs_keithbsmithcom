@@ -8,6 +8,8 @@
  */
 
 import { ART } from "./art";
+import { flameSvg } from "./flame";
+import { globeSvg } from "./globe";
 import { SLOTS, isPlinth, slotCount, workAt, type Gallery } from "./museum";
 
 export type RoomOptions = {
@@ -38,8 +40,6 @@ type Geo = { W: number; H: number; D: number; P: number; fs: number; y0: number;
 /** Below this width the doorway is hidden; the Map button does its job */
 export const DOOR_MIN_WIDTH = 900;
 const SHADE = "60,52,40";
-/** Dotted circles over empty plinths, marking where an object would stand */
-const PLINTH_PLACEHOLDERS = true;
 
 const px = (v: number) => v.toFixed(1) + "px";
 const esc = (s: string) =>
@@ -64,6 +64,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
   const MOVE = "1.1s cubic-bezier(0.65, 0, 0.25, 1)";
   let raf = 0;
   let crispTimer: number | undefined;
+  let shakeTimer: number | undefined;
   let resizeTimer: number | undefined;
   const timers: number[] = [];
 
@@ -73,7 +74,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
   }
   const PL = () => ({ pw: G.W * 0.1, ph: G.H * 0.46, gap: G.W * 0.025 });
   const FLOOR = () => ({ pw: G.W * 0.085, ph: G.H * 0.26, x: G.W * 0.15, z: -G.D * 0.45 });
-  /** The object space above a plinth (where the dotted circle sits): diameter and centre height */
+  /** The object space above a plinth (the snowglobe's glass): diameter and centre height */
   const objectSpace = (pw: number, ph: number) => {
     const dia = pw * 0.8;
     return { dia, y: G.H / 2 - ph - dia / 2 - pw * 0.12 };
@@ -97,8 +98,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
     const { fs, H } = G, w = workAt(g, i), fsz = fs * 0.055;
     if (isPlinth(g, i)) {
       const { pw, ph } = PL(), top = H - ph;
+      /* the label hangs on the far side of the globe as you look down the wall, so the globe
+         (which faces the doorway) never stands in front of it */
+      const tagX = SLOTS[i].wall === "left" ? cx - pw * 0.75 - fs * 0.52 : cx + pw * 0.75;
       return `<div class="spot" style="left:${px(cx - fs * 1.1)};top:${px(top - fs * 1.3)};width:${px(fs * 2.2)};height:${px(fs * 1.9)};opacity:${w ? 0.8 : 0.5}"></div>
-        <button class="tag" data-i="${i}" style="left:${px(cx + pw * 0.75)};top:${px(top - fs * 0.35)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w ? w.title : "Reserved")}</b><i>${esc(w ? w.tag : "For an object")}</i></button>`;
+        <button class="tag" data-i="${i}" style="left:${px(tagX)};top:${px(top - fs * 0.35)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w ? w.title : "Reserved")}</b><i>${esc(w ? w.tag : "For an object")}</i></button>`;
     }
     const spot = `<div class="spot" style="left:${px(cx - fs * 1.1)};top:${px(cy - fs * 1.2)};width:${px(fs * 2.2)};height:${px(fs * 1.9)};opacity:${w ? 0.8 : 0.35}"></div>`;
     const box = `left:${px(cx - fs / 2)};top:${px(cy - fs / 2)};width:${px(fs)};height:${px(fs)}`;
@@ -126,8 +130,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
     );
   }
 
-  /** A plinth's top. With a dotted circle standing across its middle, the top is drawn as two
-      halves meeting under the circle: a circle slicing one face makes Chrome's 3D sorting draw
+  /** A plinth's top. With a snowglobe standing across its middle, the top is drawn as two
+      halves meeting under the globe: a plane slicing one face makes Chrome's 3D sorting draw
       the top doubled. The shared edge gets no border, so it still reads as one surface.
       (Top faces lie flat: local x = world x, local y = world z, top edge = far side.) */
   function top(x: number, y: number, z: number, pw: number, cls: string, attr: string, splitFor: string) {
@@ -145,12 +149,21 @@ export function createRoom(o: RoomOptions): RoomHandle {
     return flat(x, z, pw, pw);
   }
 
-  /** Empty plinth placeholder: a dotted circle standing in the middle of the plinth where the
-      object would be, facing out from its wall (or toward the visitor, on the floor) */
-  function orb(x: number, z: number, pw: number, ph: number, grp: string, i: number) {
-    const { dia, y } = objectSpace(pw, ph);
-    const turn = grp === "left" ? " rotateY(90deg)" : grp === "right" ? " rotateY(-90deg)" : "";
-    return `<div class="face orb p-${grp}" data-i="${i}" style="width:${px(dia)};height:${px(dia)};margin:${px(-dia / 2)} 0 0 ${px(-dia / 2)};transform:translate3d(${px(x)},${px(y)},${px(z)})${turn};font-size:${px(G.fs * 0.055)}"><span>Reserved</span></div>`;
+  /** What stands on the plinth in slot i: a line-drawn flame for a work whose vessel is "flame",
+      otherwise the snowglobe, its work sealed inside, or empty with "Reserved" in the snow */
+  const globeFor = (i: number, id: string) => {
+    const w = workAt(g, i);
+    if (w?.vessel === "flame") return flameSvg({ id, seed: i + 1, still: reduceMotion, orb: false });
+    return globeSvg({ id, seed: i + 1, art: w?.art, label: w ? undefined : "Reserved" });
+  };
+
+  /** A snowglobe standing in the middle of the plinth. A globe looks round from any side, so
+      each one faces the visitor in the doorway, and one against a side wall turns (--turn) to
+      face the camera as it walks up (see place). The glass fills the object space; the base
+      reaches down to the plinth top, so the box is 1.16 globes tall and sits 0.08 lower. */
+  function globe(x: number, z: number, pw: number, ph: number, grp: string, i: number) {
+    const { dia, y } = objectSpace(pw, ph), h = dia * 1.16;
+    return `<div class="face globe p-${grp}" data-i="${i}" style="width:${px(dia)};height:${px(h)};margin:${px(-h / 2)} 0 0 ${px(-dia / 2)};transform:translate3d(${px(x)},${px(y + dia * 0.08)},${px(z)}) rotateY(var(--turn, 0deg))">${globeFor(i, `${g.slug}-${i}`)}</div>`;
   }
 
   /** A track-light can, inked on a plane that hangs from the ceiling and faces the visitor */
@@ -188,13 +201,12 @@ export function createRoom(o: RoomOptions): RoomHandle {
     const rails = [0.3, 0.7].map((f) => `<div class="rail" style="left:${px(W * f)};height:${px(D * 0.8)}"></div>`).join("");
     const cans = [0.3, 0.7].map((f) => [0.2, 0.44, 0.68].map((t) => can(W * f - W / 2, -D * t, f > 0.5)).join("")).join("");
 
-    /* Plinths against walls, plus an optional pair on the floor, each with a contact shadow */
+    /* Plinths against walls, plus an optional pair on the floor, each with a snowglobe on top
+       and a contact shadow */
     const { pw, ph, gap } = PL();
     let plin = "", shadows = "";
     const addPlinth = (x: number, z: number, w: number, h: number, grp: string, i: number) => {
-      const placeholder = PLINTH_PLACEHOLDERS && !workAt(g, i);
-      plin += plinth(x, z, w, h, grp, i, placeholder);
-      if (placeholder) plin += orb(x, z, w, h, grp, i);
+      plin += plinth(x, z, w, h, grp, i, true) + globe(x, z, w, h, grp, i);
       shadows += `<div class="ao" style="left:${px(W / 2 + x - w * 1.1)};top:${px(z + D - w * 1.1)};width:${px(w * 2.2)};height:${px(w * 2.2)};border-radius:50%;background:radial-gradient(closest-side,rgba(${SHADE},.08),rgba(${SHADE},.025) 60%,transparent)"></div>`;
     };
     (g.plinths ?? []).forEach((i) => {
@@ -237,6 +249,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
     }
     room.classList.remove("hide-left", "hide-right");
     root.dataset.fw = focus < 0 ? "" : SLOTS[focus].wall;
+    /* a side-wall snowglobe turns to face the camera coming up to it, and back again after */
+    room.querySelectorAll<HTMLElement>(".globe").forEach((el) => {
+      const w = focus < 0 || Number(el.dataset.i) !== focus ? "" : SLOTS[focus].wall;
+      el.style.setProperty("--turn", w === "left" ? "90deg" : w === "right" ? "-90deg" : "0deg");
+    });
     focusOx = 0;
     if (focus < 0) {
       room.style.transform = cam([0, 0, G.P], 0);
@@ -305,21 +322,42 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   /* ---------- visitor actions ---------- */
 
+  /** Plinths: the sharp copy is the snowglobe, which hides the soft 3D one under it */
   function showCrisp(i: number) {
     window.clearTimeout(crispTimer);
-    crisp.classList.remove("on");
-    const w = workAt(g, i);
-    if (!w || isPlinth(g, i)) return; /* sharp copy only for real framed works */
+    window.clearTimeout(shakeTimer);
+    crisp.classList.remove("on", "shake");
+    room.querySelectorAll(".globe.under").forEach((el) => el.classList.remove("under"));
+    const w = workAt(g, i), onPlinth = isPlinth(g, i);
+    if (!w && !onPlinth) return; /* sharp copy for framed works and for snowglobes */
     const sz = G.H * 0.5;
     Object.assign(crisp.style, { left: px(G.fx - sz / 2), top: px(G.H / 2 - sz / 2), width: px(sz), height: px(sz) });
+    crisp.classList.toggle("snowglobe", onPlinth);
     crispTimer = window.setTimeout(() => {
-      crisp.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true">${ART[w.art] ?? ""}</svg>`;
+      crisp.innerHTML = onPlinth ? globeFor(i, `crisp-${i}`) : `<svg viewBox="0 0 100 100" aria-hidden="true">${ART[w!.art] ?? ""}</svg>`;
       crisp.classList.add("on");
+      if (onPlinth) {
+        room.querySelector(`.globe[data-i="${i}"]`)?.classList.add("under");
+        shakeTimer = window.setTimeout(shake, 400);
+      }
     }, reduceMotion ? 0 : 1100);
+  }
+
+  /** Give the globe a shake: it wobbles on its base and the snow flies up (a burning orb
+      flares instead, see .shake .flame-svg in globals.css) */
+  function shake() {
+    crisp.classList.remove("shake");
+    void crisp.offsetWidth; /* restart the animations */
+    crisp.classList.add("shake");
   }
 
   function open(i: number) {
     if (i < 0 || i >= n) return;
+    /* clicking a snowglobe you're already looking at shakes it again */
+    if (i === focus && isPlinth(g, i) && crisp.classList.contains("on")) {
+      shake();
+      return;
+    }
     focus = i;
     root.classList.add("focused");
     place();
@@ -331,7 +369,9 @@ export function createRoom(o: RoomOptions): RoomHandle {
     if (focus < 0) return;
     const el = room.querySelector<HTMLElement>(`button[data-i="${focus}"],[tabindex][data-i="${focus}"]`);
     window.clearTimeout(crispTimer);
-    crisp.classList.remove("on");
+    window.clearTimeout(shakeTimer);
+    crisp.classList.remove("on", "shake");
+    room.querySelectorAll(".globe.under").forEach((el) => el.classList.remove("under"));
     focus = -1;
     root.classList.remove("focused");
     place();
@@ -416,6 +456,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
     destroy() {
       cancelAnimationFrame(raf);
       window.clearTimeout(crispTimer);
+      window.clearTimeout(shakeTimer);
       window.clearTimeout(resizeTimer);
       timers.forEach((t) => window.clearTimeout(t));
       room.removeEventListener("click", onRoomClick);
@@ -425,7 +466,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
       window.removeEventListener("resize", onResize);
       room.innerHTML = "";
       room.style.transform = "";
-      crisp.classList.remove("on");
+      crisp.classList.remove("on", "shake", "snowglobe");
       root.classList.remove("focused");
       root.dataset.fw = "";
     },

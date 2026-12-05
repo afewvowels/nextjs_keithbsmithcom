@@ -362,27 +362,130 @@ button.tag:focus-visible {
   outline: 3px solid var(--accent);
 }
 
-/* Empty plinths: a dotted circle where the object would stand */
-.orb {
+/* Snowglobes on the plinths (drawn in lib/globe.ts). Snow falls inside each one; the sharp
+   copy shown up close (.crisp.snowglobe) wobbles and throws its snow up when it is shaken. */
+.globe {
   transform-style: flat;
-  display: grid;
-  place-items: center;
-  border: 1px dashed #9d968a;
-  border-radius: 50%;
-  background: rgba(253, 252, 249, 0.88);
-  color: var(--muted);
-  letter-spacing: 0.12em;
   cursor: pointer;
-  transition: opacity 0.4s, background 0.2s, border-color 0.2s;
+  /* turns with the camera (same curve as .room) */
+  transition:
+    opacity 0.4s,
+    transform 1.1s cubic-bezier(0.65, 0, 0.25, 1);
 }
 
-.orb:hover {
-  background: #fff;
-  border-color: var(--ink);
+.globe-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-.museum.focused .orb {
+.globe-svg .glass {
+  fill: rgba(236, 243, 245, 0.6);
+  transition: fill 0.2s;
+}
+
+.globe:hover .glass {
+  fill: rgba(255, 255, 255, 0.92);
+}
+
+.globe-svg .flake {
+  transform: translate(0, var(--y));
+  animation: snowfall var(--d) linear var(--dl) infinite;
+}
+
+.globe-svg .gl {
+  transform-box: view-box;
+  transform-origin: 50px 114px;
+}
+
+.shake .globe-svg .gl {
+  animation: wobble 1.1s ease-out;
+}
+
+/* the burst runs first, then the snow carries on falling from the top */
+.shake .globe-svg .flake {
+  animation:
+    snowburst var(--bt) cubic-bezier(0.15, 0.6, 0.35, 1) both,
+    snowfall var(--d) linear var(--bt) infinite;
+}
+
+@keyframes snowfall {
+  from {
+    transform: translate(0, -6px);
+  }
+  to {
+    transform: translate(var(--dx), 84px);
+  }
+}
+
+@keyframes snowburst {
+  0% {
+    transform: translate(0, 82px);
+  }
+  30% {
+    transform: translate(var(--bx), var(--by));
+  }
+  100% {
+    transform: translate(calc(var(--bx) * 1.4), 84px);
+  }
+}
+
+@keyframes wobble {
+  0% {
+    transform: rotate(0);
+  }
+  18% {
+    transform: rotate(-6deg);
+  }
+  38% {
+    transform: rotate(4.5deg);
+  }
+  58% {
+    transform: rotate(-2.5deg);
+  }
+  78% {
+    transform: rotate(1deg);
+  }
+  100% {
+    transform: rotate(0);
+  }
+}
+
+/* The burning orb (lib/flame.ts) stands where a snowglobe would. Its flicker is SVG <animate>;
+   walking up to it, or clicking it again, makes the flames flare. */
+.flame-svg .fl {
+  transform-box: view-box;
+  transform-origin: 50px 80px;
+}
+
+.shake .flame-svg .fl {
+  animation: flare 1.5s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+@keyframes flare {
+  0% {
+    transform: scale(1);
+  }
+  22% {
+    transform: scale(1.14, 1.32);
+  }
+  55% {
+    transform: scale(0.97, 1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.museum.focused .globe {
   opacity: 0;
+}
+
+/* the soft 3D globe steps aside while its sharp copy is showing */
+.museum.focused .room .globe.under {
+  opacity: 0;
+  transition-duration: 0.35s;
 }
 
 /* ---------- overlays ---------- */
@@ -481,6 +584,18 @@ button.tag:focus-visible {
   inset: 9%;
   width: 82%;
   height: 82%;
+}
+
+.crisp.snowglobe {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.crisp.snowglobe svg {
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 116%;
 }
 
 .fade {
@@ -833,6 +948,12 @@ button.tag:focus-visible {
   .map,
   .theatre {
     transition-duration: 0.01s !important;
+  }
+
+  .globe-svg .flake,
+  .globe-svg .gl,
+  .flame-svg .fl {
+    animation: none !important;
   }
 }
 

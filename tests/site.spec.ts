@@ -119,3 +119,62 @@ test("Beam Library opens in the screening room", async ({ page }) => {
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
 });
+
+test("Shatter opens in the screening room and breaks when clicked", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/3d-and-animation#shatter");
+  await expect(panel(page).getByRole("heading", { name: "Shatter", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const piece = page.frameLocator(".theatre iframe");
+  await expect(piece.locator("canvas#gl")).toBeAttached();
+  await piece.getByRole("button", { name: /The Enemy/ }).click();
+  await expect(piece.locator("h1#name")).toHaveText("The Enemy");
+  // the form's centre hangs a little above the middle of the frame: click it and it comes apart
+  const canvas = piece.locator("canvas#gl");
+  const box = await canvas.boundingBox();
+  await canvas.click({ position: { x: box!.width / 2, y: box!.height * 0.4 } });
+  await expect(piece.locator("p#desc")).toContainText(/Broken into \d+ pieces/, { timeout: 15000 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("plinths hold snowglobes, and walking up to one gives it a shake", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/");
+  await expect(page.locator(".room .globe")).toHaveCount(3);
+
+  // spot-7 is the left floor plinth, empty for now
+  await page.goto("/#spot-7");
+  await expect(panel(page)).toHaveClass(/open/);
+  await expect(panel(page).getByRole("heading", { name: "Reserved", level: 2 })).toBeVisible();
+  const close = page.locator(".crisp");
+  await expect(close).toHaveClass(/snowglobe/);
+  await expect(close).toHaveClass(/shake/);
+  await expect(close.locator(".flake")).toHaveCount(16);
+  expect(errors).toEqual([]);
+});
+
+test("Ember burns on its plinth as a drawing, and Play lights the real fire", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/3d-and-animation");
+  // one plinth still holds a snowglobe (Shatter); Ember's holds the burning orb
+  await expect(page.locator(".room .globe .flame-svg")).toHaveCount(1);
+  await expect(page.locator(".room .globe .flame-svg animate").first()).toBeAttached();
+
+  await page.goto("/galleries/3d-and-animation#ember");
+  await expect(panel(page).getByRole("heading", { name: "Ember", level: 2 })).toBeVisible();
+  const close = page.locator(".crisp");
+  await expect(close.locator(".flame-svg")).toBeAttached();
+  await expect(close).toHaveClass(/shake/);
+
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const fire = page.frameLocator(".theatre iframe");
+  await expect(fire.locator("canvas#gl")).toBeAttached();
+  await expect(fire.getByRole("button", { name: /Stoke/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
