@@ -131,6 +131,20 @@ test("the Doom Clone plays in the screening room", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("Infinite Road drives in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#infinite-road");
+  await expect(panel(page).getByRole("heading", { name: "Infinite Road", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#gl")).toBeAttached();
+  await expect(game.getByRole("button", { name: "New road" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("the game is served as a static page for phones", async ({ page }) => {
   const res = await page.goto("/games/assignment-04/index.html");
   expect(res?.status()).toBe(200);

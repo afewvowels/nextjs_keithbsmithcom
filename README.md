@@ -14,6 +14,7 @@ The site is a line drawing of a gallery you can stand inside. Move the mouse and
 - **Chameleon**: a small neural network, trained with Unity ML-Agents, that matches its colour to a swatch. `games-src/chameleon/build.py` bakes the trained `.onnx` and the mesh (`.glb`) from `unity_ml-agents_exhibits` into one page
 - **Cube Guy**: a trained agent that pushes a ball into a goal, after a 2019 warehouse experiment. `games-src/cubeguy/build.py` bakes the trained `.onnx` and his face texture into one page; the physics is `CubeGuyWorld.cs`, copied into the page line for line
 - **Doom Clone**: a trained agent that clears procedural rooms and walks out, drawn as a retro raycaster. `games-src/doom/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/doom/src/core.js` is `DoomWorld.cs` in JavaScript
+- **Infinite Road**: a trained driver on endless random country roads, with grass, dirt shoulders and trees around it. `games-src/road/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/road/src/core.js` is `RoadBuilder.cs` + `CarAgent.cs` in JavaScript, and `node games-src/road/test.js public/games/road/index.html` drives the baked brain through 200 roads to check the copy
 
 Galleries 02 and 03 (3D & Animation, Web Projects) are being installed.
 

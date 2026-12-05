@@ -315,6 +315,24 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch him clear rooms; New level deals a fresh one. The map shows what his rays see.",
     },
   },
+  "infinite-road": {
+    id: "infinite-road",
+    title: "Infinite Road",
+    catalogue: "unity_ml-agents_exhibits · after unity_00_15_ml-agents_infinite_road (2019)",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    art: "road",
+    tag: "Trained agent, WebGL",
+    label: [
+      "A small orange car on a country road it has never seen. Every road is laid down at random: a dozen bends, hills, and a lane narrower than the one before, out to a chequered finish. The car sees six points on the road ahead, drawn as yellow markers, along with its speed and where it sits in the lane. Nobody told it to brake for bends; it found out that the grip runs out if it doesn't.",
+      "The 2019 version pushed a physics car around with on-off forces, saw one ray and the straight-line distance to the goal, and never learned to drive. This one drives a simple hand-written car, is paid for every metre of road, and learned in five lessons, from short straight roads to long twisty ones. It reached the hardest within half a million steps, and in testing finished 500 roads out of 500, in about eighteen seconds each.",
+      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: 17 numbers in, two layers of 256, and two numbers out, steering and pedal, ten times a second. The grass, the trees and the dirt are scenery; it has never seen them.",
+    ],
+    play: {
+      src: "/games/road/index.html",
+      title: "Infinite Road",
+      needs: "Watch it drive; New road lays a fresh one. Camera switches between chase, drone and orbit, and Its eyes shows the six points it steers by.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -350,7 +368,7 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: [null, null, "chameleon", "cube-guy", "doom-clone", null],
+    works: [null, null, "chameleon", "cube-guy", "doom-clone", "infinite-road"],
     plinths: [2],
     plan: { x: 310, y: 160, w: 270, h: 120 },
   },
