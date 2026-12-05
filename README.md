@@ -10,7 +10,10 @@ The site is a line drawing of a gallery you can stand inside. Move the mouse and
 - **Assignment 04**: a top-down arena game from CS school, rebuilt from Unity for the browser
 - **Beam Library**: the beam effects behind the WePlay weapons, running live
 
-Galleries 02–04 (3D & Animation, Web Projects, Design) are being installed.
+**Now showing in Gallery 04, AI Playground:**
+- **Chameleon**: a small neural network, trained with Unity ML-Agents, that matches its colour to a swatch. `games-src/chameleon/build.py` bakes the trained `.onnx` and the mesh (`.glb`) from `unity_ml-agents_exhibits` into one page
+
+Galleries 02 and 03 (3D & Animation, Web Projects) are being installed.
 
 ## Built with
 

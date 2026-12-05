@@ -6,7 +6,8 @@
  * - A gallery has 6 wall slots (two per wall), plus 2 floor-plinth slots when
  *   `floorPlinths` is on.
  * - Any wall slot listed in `plinths` shows a plinth against the wall instead of a frame.
- *   A work on a plinth is sealed in a snowglobe, or burns on it if its `vessel` is "flame".
+ *   A work on a plinth is sealed in a snowglobe, burns on it if its `vessel` is "flame", or
+ *   stands on it as a block of sea if its `vessel` is "water".
  * - `works[i]` is the id of the work in slot i, or null for a reserved spot.
  */
 
@@ -35,9 +36,9 @@ export type Work = {
   label: string[];
   notes?: string;
   links?: Link[];
-  /** What a work on a plinth stands in: a snowglobe (the default), or "flame", the burning
-      orb from lib/flame.ts */
-  vessel?: "globe" | "flame";
+  /** What a work on a plinth stands in: a snowglobe (the default), "flame", the burning
+      orb from lib/flame.ts, or "water", the block of sea from lib/water.ts */
+  vessel?: "globe" | "flame" | "water";
   /** A browser-playable piece, served from public/ and opened in the screening room */
   play?: { src: string; title: string; needs?: string };
   /** A catalogue work (like WePlay) lists a whole body of work in its panel */
@@ -221,6 +222,42 @@ export const WORKS: Record<string, Work> = {
       needs: "Drag through the fire to waft it, click to stoke it. The sliders set the fuel, the billow and the smoke.",
     },
   },
+  swell: {
+    id: "swell",
+    title: "Swell",
+    catalogue: "Ocean study",
+    medium: "2026 · JavaScript, WebGL2 · an ocean simulation running live in the browser",
+    art: "swell",
+    vessel: "water",
+    tag: "Interactive, WebGL",
+    label: [
+      "A block cut out of the open sea stands on its plinth, and the waves keep rolling through it. On the plinth it is a drawing; press Play and the water moves for real.",
+      "Six swells from different directions add up to the surface, each moving at the speed real deep-water waves of its length would. On top of them runs a small wave-equation simulation for your own ripples, which fade out at the cut edges as if the sea carried on past them. The sides show the waves in cross-section, and the floor brightens wherever the surface above bends light like a lens. Raise the wind from glassy to storm and watch the whitecaps come.",
+    ],
+    play: {
+      src: "/games/swell/index.html",
+      title: "Swell",
+      needs: "Drag across the water to stir it, drag beside it to turn. The sliders set the sea state, the chop, the foam and the sun.",
+    },
+  },
+  chameleon: {
+    id: "chameleon",
+    title: "Chameleon",
+    catalogue: "unity_ml-agents_exhibits · after unity_00_09_ml-agents_chameleon (2019)",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
+    art: "chameleon",
+    tag: "Trained agent, WebGL",
+    label: [
+      "A chameleon on a branch, with a swatch of colour beside it. Each of its seven body parts starts out a different colour, and nudges its own red, green and blue up or down until the whole animal matches the swatch. Then it holds still.",
+      "Nothing is scripted. The chameleon is a small neural network, trained at home with Unity ML-Agents over a few million steps, sixty-four chameleons at a time. It was rewarded for getting closer, for settling, and a little extra for settling all at once. The early versions shimmered constantly; this one learned to stop. It began in 2019 as a CS-school tutorial that learned from camera pixels.",
+      "Here the network runs in plain JavaScript, with its weights copied unchanged out of the trained model: 24 numbers in, two layers of 128, and 21 small choices out, fifty times a second.",
+    ],
+    play: {
+      src: "/games/chameleon/index.html",
+      title: "Chameleon",
+      needs: "Randomize picks a new colour, Scramble mixes up its body, or pick a colour yourself. Drag to turn. Every 500 decisions it starts over with a new colour.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -239,8 +276,8 @@ export const GALLERIES: Gallery[] = [
     number: "02",
     name: "3D & Animation",
     summary: "Modelling, rendering and medical animation.",
-    works: [null, "shatter", null, null, "ember", null],
-    plinths: [1, 4],
+    works: [null, "shatter", "swell", null, "ember", null],
+    plinths: [1, 2, 4],
     plan: { x: 310, y: 20, w: 270, h: 120 },
   },
   {
@@ -252,11 +289,11 @@ export const GALLERIES: Gallery[] = [
     plan: { x: 20, y: 160, w: 270, h: 120 },
   },
   {
-    slug: "design",
+    slug: "ai-playground",
     number: "04",
-    name: "Design",
-    summary: "Graphic design and branding.",
-    works: [null, null, null, null, null, null],
+    name: "AI Playground",
+    summary: "Small agents, trained at home with Unity ML-Agents.",
+    works: [null, null, "chameleon", null, null, null],
     plinths: [2],
     plan: { x: 310, y: 160, w: 270, h: 120 },
   },

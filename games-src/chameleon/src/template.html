@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chameleon</title>
+<style>
+  /* Chameleon: a trained agent on a gallery wall. The swatch and the animal carry the colour;
+     everything else is wall, ink and pill controls. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #6d6a64; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--wall); color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { outline: none; touch-action: none; cursor: grab; }
+  #gl.drag { cursor: grabbing; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #steps { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100vw - 24px);
+    flex-wrap: wrap; justify-content: center; }
+  .bar button, .bar label { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+    box-sizing: border-box; }
+  .bar button:hover, .bar label:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible, .bar label:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #chip { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--ink); }
+  #pick { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--soft); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; }
+  @media (max-width: 600px) {
+    .bar { border-radius: 22px; width: calc(100vw - 24px); }
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+    .hint { bottom: 130px; }
+  }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="A chameleon on a branch, changing colour to match a paint swatch"></canvas>
+<div class="ui top"><div><b>Chameleon</b><span id="status" aria-live="polite"></span></div><div id="steps"></div></div>
+<p class="ui hint" id="hint">A small neural network picks every change. Nothing is scripted. Drag to turn.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <button id="rand">Randomize</button>
+  <button id="scramble">Scramble</button>
+  <label for="pick"><span id="chip" aria-hidden="true"></span>Pick a colour<input type="color" id="pick" value="#7d8b6a"></label>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+
+<script>
+"use strict";
+const META = %%META%%;
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+
+/* ---------------- The brain ----------------
+   The policy trained with Unity ML-Agents (PPO): 24 observations (the swatch's RGB, then each
+   body part's RGB) -> 128 -> 128, swish -> 21 three-way choices (each part's R, G and B:
+   down, stay or up). Weights are copied unchanged from the trained .onnx file. */
+const BR = new Float32Array(bytes("%%BRAIN%%").buffer);
+const { obs: O, hidden: H, branches: B, size: S } = META.brain;
+let off = 0;
+const take = (n) => { const a = BR.subarray(off, off + n); off += n; return a; };
+const W0 = take(H * O), B0 = take(H), W2 = take(H * H), B2 = take(H), BW = take(B * S * H), BB = take(B * S);
+const h1 = new Float32Array(H), h2 = new Float32Array(H), logits = new Float32Array(S);
+const swish = (x) => x / (1 + Math.exp(-x));
+
+function decide(obs, actions) {
+  for (let i = 0; i < H; i++) {
+    let s = B0[i]; const r = i * O;
+    for (let j = 0; j < O; j++) s += W0[r + j] * obs[j];
+    h1[i] = swish(s);
+  }
+  for (let i = 0; i < H; i++) {
+    let s = B2[i]; const r = i * H;
+    for (let j = 0; j < H; j++) s += W2[r + j] * h1[j];
+    h2[i] = swish(s);
+  }
+  for (let k = 0; k < B; k++) {
+    let max = -Infinity;
+    for (let a = 0; a < S; a++) {
+      let s = BB[k * S + a]; const r = (k * S + a) * H;
+      for (let j = 0; j < H; j++) s += BW[r + j] * h2[j];
+      logits[a] = s; if (s > max) max = s;
+    }
+    // Sample from the policy, as ML-Agents does by default: the small dice rolls are
+    // what carry the last few parts home.
+    let sum = 0;
+    for (let a = 0; a < S; a++) { logits[a] = Math.exp(logits[a] - max); sum += logits[a]; }
+    let u = Math.random() * sum, pick = S - 1;
+    for (let a = 0; a < S; a++) { u -= logits[a]; if (u <= 0) { pick = a; break; } }
+    actions[k] = pick;
+  }
+}
+
+/* ---------------- The world (as in ChameleonAgent.cs) ---------------- */
+const PARTS = META.mesh.parts.length - 1;          // part 0 is the branch
+const STEP = 0.02;                                   // colour change per decision
+const RATE = 50;                                     // decisions per second (Unity's fixed step)
+const target = new Float32Array(3), shownTarget = new Float32Array(3);
+const body = new Float32Array(PARTS * 3), shown = new Float32Array(PARTS * 3);
+const obs = new Float32Array(O), actions = new Int32Array(B);
+const CYCLE = 500;                                   // decisions per round: then a new swatch and a fresh scramble
+let steps = 0, sinceTarget = 0, sinceChange = 0, matched = false;
+
+const rnd = () => Math.random();
+function restart() { sinceTarget = 0; sinceChange = 0; matched = false; setStatus("Matching…"); }
+function newTarget(c) { if (c) target.set(c); else for (let i = 0; i < 3; i++) target[i] = rnd(); restart(); }
+function scramble() { for (let i = 0; i < body.length; i++) body[i] = rnd(); restart(); }
+
+function step() {
+  obs.set(target, 0); obs.set(body, 3);
+  decide(obs, actions);
+  for (let i = 0; i < body.length; i++) body[i] = Math.min(1, Math.max(0, body[i] + (actions[i] - 1) * STEP));
+  steps++;
+  // Every round: a new swatch, and every body part back to a random colour
+  if (++sinceChange >= CYCLE) { newTarget(); scramble(); }
+}
+
+function distances() {
+  let sum = 0, max = 0;
+  for (let p = 0; p < PARTS; p++) {
+    const dr = body[p * 3] - target[0], dg = body[p * 3 + 1] - target[1], db = body[p * 3 + 2] - target[2];
+    const d = Math.hypot(dr, dg, db); sum += d; if (d > max) max = d;
+  }
+  return { avg: sum / PARTS, max };
+}
+
+/* ---------------- UI ---------------- */
+const $ = (id) => document.getElementById(id);
+let lastStatus = "";
+function setStatus(s) { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } }
+const hex = (c) => "#" + Array.from(c, (v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+$("rand").addEventListener("click", () => newTarget());
+$("scramble").addEventListener("click", () => scramble());
+$("pick").addEventListener("input", (e) => {
+  const v = e.target.value;
+  newTarget([1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255));
+});
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {   // in keithbsmith.com's screening room
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+    return;
+  }
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.code === "KeyR") newTarget();
+  if (e.code === "KeyS") scramble();
+});
+
+/* ---------------- Rendering ---------------- */
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) { $("nogl").hidden = false; throw new Error("WebGL 2 unavailable"); }
+
+const VS = `#version 300 es
+in vec3 aP; in vec3 aN;
+uniform mat4 uVP; uniform vec3 uC, uH;
+out vec3 vN; out vec3 vW;
+void main() { vec3 p = aP * uH + uC; vW = p; vN = aN; gl_Position = uVP * vec4(p, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec3 vW;
+uniform vec3 uCol, uEye, uInk; uniform float uOutline;
+out vec4 o;
+void main() {
+  vec3 N = normalize(vN); vec3 L = normalize(vec3(0.4, 0.8, 0.6));
+  float d = max(dot(N, L), 0.0), hemi = 0.5 + 0.5 * N.y;
+  vec3 V = normalize(uEye - vW); float edge = 1.0 - abs(dot(N, V));
+  vec3 c = uCol * (0.70 + 0.22 * d + 0.12 * hemi);
+  c = mix(c, uInk, smoothstep(0.72, 0.98, edge) * 0.6 * uOutline);
+  o = vec4(c, 1.0);
+}`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, "aP"); gl.bindAttribLocation(prog, 1, "aN");
+gl.linkProgram(prog); gl.useProgram(prog);
+const U = {}; for (const n of ["uVP", "uC", "uH", "uCol", "uEye", "uInk", "uOutline"]) U[n] = gl.getUniformLocation(prog, n);
+
+// Mesh: per part, int16 positions (normalized to the model's box), int8 normals, uint16 indices
+const MESH = bytes("%%MESH%%");
+const pad4 = (n) => (n + 3) & ~3;
+let mo = 0;
+const meshes = META.mesh.parts.map((p) => {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const pos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pos);
+  gl.bufferData(gl.ARRAY_BUFFER, MESH.subarray(mo, mo + p.verts * 6), gl.STATIC_DRAW); mo += pad4(p.verts * 6);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, true, 0, 0);
+  const nor = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nor);
+  gl.bufferData(gl.ARRAY_BUFFER, MESH.subarray(mo, mo + p.verts * 3), gl.STATIC_DRAW); mo += pad4(p.verts * 3);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 0, 0);
+  const idx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, MESH.subarray(mo, mo + p.indices * 2), gl.STATIC_DRAW); mo += pad4(p.indices * 2);
+  gl.bindVertexArray(null);
+  return { vao, count: p.indices };
+});
+// The swatch: a paint chip with an ink edge
+const quad = (() => {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.disableVertexAttribArray(1); gl.bindVertexArray(null);
+  return vao;
+})();
+
+const MC = META.mesh.center, MH = META.mesh.half;
+const INK = [0x2a / 255, 0x28 / 255, 0x25 / 255], WALL = [0xf6 / 255, 0xf4 / 255, 0xef / 255];
+const BRANCH = [0.55, 0.47, 0.39];
+const SWATCH = { c: [MC[0] - MH[0] * 1.05, MC[1] + MH[1] * 0.55, MC[2] - MH[2] * 1.4], h: 0.17 };
+
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+}
+function lookAt(e, c, up) {
+  let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; let l = Math.hypot(...z); z = z.map((v) => v / l);
+  let x = [up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]]; l = Math.hypot(...x); x = x.map((v) => v / l);
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1];
+}
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s;
+  }
+  return o;
+}
+
+// Camera: a slow three-quarter view you can drag around
+let yaw = -0.35, pitch = 0.18, dragging = false, lx = 0, ly = 0, lastTouch = -1e9;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+canvas.addEventListener("pointerdown", (e) => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add("drag"); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lx) * 0.006; pitch = Math.min(0.9, Math.max(-0.2, pitch + (e.clientY - ly) * 0.004));
+  lx = e.clientX; ly = e.clientY; lastTouch = performance.now();
+});
+const endDrag = () => { dragging = false; canvas.classList.remove("drag"); };
+canvas.addEventListener("pointerup", endDrag); canvas.addEventListener("pointercancel", endDrag);
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+/* ---------------- Loop ---------------- */
+newTarget(); scramble();
+for (let i = 0; i < 3; i++) shownTarget[i] = target[i];
+shown.set(body);
+let last = performance.now(), acc = 0, t = 0;
+const DISPLAY_SMOOTHING = 8;
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt;
+  acc += dt;
+  let n = 0;
+  while (acc >= 1 / RATE && n < 10) { step(); acc -= 1 / RATE; n++; }
+  if (n === 10) acc = 0;
+
+  sinceTarget += dt;
+  const d = distances();
+  const isMatched = d.avg < 0.05 && d.max < 0.09;
+  if (isMatched && !matched) setStatus(`Matched in ${sinceTarget.toFixed(1)} s`);
+  if (!isMatched && matched) setStatus("Matching…");
+  matched = isMatched;
+  $("steps").textContent = `${(CYCLE - sinceChange).toLocaleString()} decisions to the next colour`;
+  $("chip").style.background = hex(target);
+
+  // Ease the displayed colours toward the real ones (purely visual)
+  const k = 1 - Math.exp(-DISPLAY_SMOOTHING * dt);
+  for (let i = 0; i < shown.length; i++) shown[i] += (body[i] - shown[i]) * k;
+  for (let i = 0; i < 3; i++) shownTarget[i] += (target[i] - shownTarget[i]) * k;
+
+  resize();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(WALL[0], WALL[1], WALL[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+
+  const sway = reduced || dragging || now - lastTouch < 4000 ? 0 : Math.sin(t * 0.25) * 0.12;
+  const aspect = canvas.width / canvas.height;
+  const dist = 2.35 * Math.max(1, 1.3 / aspect);
+  const focus = [MC[0] - 0.12, MC[1] + 0.02, MC[2]];
+  const yy = yaw + sway;
+  const eye = [focus[0] + Math.sin(yy) * Math.cos(pitch) * dist, focus[1] + Math.sin(pitch) * dist, focus[2] + Math.cos(yy) * Math.cos(pitch) * dist];
+  const VP = mul(perspective(0.6, aspect, 0.05, 20), lookAt(eye, focus, [0, 1, 0]));
+  gl.uniformMatrix4fv(U.uVP, false, VP);
+  gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U.uInk, INK);
+
+  // branch and body
+  gl.uniform3fv(U.uC, MC); gl.uniform3fv(U.uH, MH); gl.uniform1f(U.uOutline, 1);
+  meshes.forEach((m, i) => {
+    gl.uniform3fv(U.uCol, i === 0 ? BRANCH : shown.subarray((i - 1) * 3, i * 3));
+    gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+  });
+
+  // swatch: ink edge, then the colour
+  gl.disable(gl.CULL_FACE); gl.uniform1f(U.uOutline, 0); gl.bindVertexArray(quad);
+  gl.vertexAttrib3f(1, 0, 0, 1);
+  gl.uniform3fv(U.uC, [SWATCH.c[0], SWATCH.c[1], SWATCH.c[2] - 0.004]); gl.uniform3fv(U.uH, [SWATCH.h + 0.012, SWATCH.h + 0.012, 1]);
+  gl.uniform3fv(U.uCol, INK.map((v) => v / 0.95)); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.uniform3fv(U.uC, SWATCH.c); gl.uniform3fv(U.uH, [SWATCH.h, SWATCH.h, 1]);
+  gl.uniform3fv(U.uCol, shownTarget); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.bindVertexArray(null);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 9000);
+</script>
+</body>
+</html>

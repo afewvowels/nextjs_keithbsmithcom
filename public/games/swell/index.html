@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Swell</title>
+<!--
+  Swell: a block cut out of the open sea, standing on a plinth (WebGL2).
+  The surface is six directional swells with sharpened crests (a sum of shaped sines, deep-water
+  dispersion), plus a 129 x 129 heightfield wave-equation grid for the visitor's ripples, with a
+  sponge layer at the cut edges so ripples run out of the block instead of bouncing back.
+  Drawn with Fresnel sky reflection, a sub-surface glow through thin crests, noise-broken
+  whitecaps, cut faces that show the wave profile, and a dim caustic floor lit by the
+  surface's curvature. Hand-written, no build step: this file is the source.
+  Escape posts "museum:close".
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0a0a; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e9e2d6;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { cursor: grab; }
+  #gl.stir { cursor: crosshair; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8a857b; }
+  .title b { color: #e9e2d6; font-weight: 700; }
+  .caption { left: 22px; bottom: 20px; max-width: calc(50vw - 150px); }
+  .caption h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 700; letter-spacing: .01em; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #8a857b; max-width: 34em; }
+  .knobs { position: fixed; top: 14px; right: 14px; width: 230px; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px;
+           align-items: center; font-size: 12px; color: #a19b90; background: rgba(11,10,10,.55); padding: 10px 12px 12px;
+           border: 1px solid rgba(233,226,214,.14); border-radius: 10px; }
+  .knobs input { width: 100%; accent-color: #3c9aa3; margin: 0; }
+  .btns { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px; }
+  .btns button { flex: 1; font: inherit; font-size: 12px; color: #e9e2d6; background: transparent; border: 1.5px solid rgba(233,226,214,.25);
+                 border-radius: 999px; padding: 5px 10px; cursor: pointer; }
+  .btns button:hover { border-color: #e9e2d6; }
+  .btns button[aria-pressed="true"] { border-color: #3c9aa3; background: rgba(60,154,163,.18); }
+  .btns button i { font-style: normal; color: #8a857b; font-size: 11px; margin-right: 5px; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #6e6a62; text-align: right; }
+  @media (max-width: 640px) {
+    .knobs { left: 10px; right: 10px; width: auto; top: 40px; }
+    .hint { display: none; }
+    .caption { right: 22px; max-width: none; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #8a857b; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A block of open sea standing on a plinth, with waves rolling through it. Drag across the water to stir it, drag beside it to turn the block."></canvas>
+<div class="hud title"><b>Swell</b> · ocean simulation, live</div>
+<div class="knobs" role="group" aria-label="Sea">
+  <label for="k-sea">Sea state</label><input id="k-sea" type="range" min="0" max="4" step="1" value="2">
+  <label for="k-chop">Chop</label><input id="k-chop" type="range" min="0" max="2" step="0.05" value="1">
+  <label for="k-foam">Foam</label><input id="k-foam" type="range" min="0" max="2" step="0.05" value="1">
+  <label for="k-sun">Sun</label><input id="k-sun" type="range" min="0.08" max="1" step="0.01" value="0.62">
+  <div class="btns"><button id="b-drop" type="button"><i>D</i>Drop</button><button id="b-rain" type="button" aria-pressed="false"><i>R</i>Rain</button><button id="b-calm" type="button"><i>C</i>Calm</button></div>
+</div>
+<div class="hud caption"><h1 id="name">Moderate</h1><p id="desc">Steady wind. The crests begin to break into white horses.</p></div>
+<div class="hud hint">Drag across the water to stir it · drag beside it to turn</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+<script>
+"use strict";
+(() => {
+const cv = document.getElementById("gl");
+const gl = cv.getContext("webgl2", { antialias: true });
+const fail = (m) => { const f = document.getElementById("fail"); f.textContent = m; f.style.display = "grid"; };
+if (!gl) return fail("This piece needs WebGL 2.");
+
+/* ---------- the sea ---------- */
+const N = 128, S = N + 1, CELL = 2 / N, DEPTH = 1.8, PLINTH = -DEPTH - 0.2;
+const idx = (i, j) => j * S + i;
+let h = new Float32Array(S * S), v = new Float32Array(S * S);   // the visitor's ripples
+const Hs = new Float32Array(S * S);                              // swell + ripples
+/* sponge layer: ripples fade out at the cut edges, as if the sea carried on past them */
+const damp = new Float32Array(S * S);
+for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+  const e = Math.min(i, j, N - i, N - j);
+  damp[idx(i, j)] = e < 12 ? 0.996 - 0.06 * (1 - e / 12) ** 2 : 0.996;
+}
+/* six swells: direction, wavelength, height, crest sharpness; deep water, so w = sqrt(g k) */
+const G = 1.6;
+const waves = [
+  [0.00, 3.4, 0.085, 2.4], [0.38, 2.2, 0.050, 2.0], [-0.45, 1.55, 0.032, 1.7],
+  [0.95, 0.95, 0.017, 1.4], [-1.15, 0.62, 0.010, 1.2], [2.10, 0.43, 0.006, 1.0],
+].map(([a, L, A, s], n) => { const k = 2 * Math.PI / L; return { L, A, s, kx: k * Math.cos(a), kz: k * Math.sin(a), om: Math.sqrt(G * k), ph: n * 2.39 }; });
+
+const SEAS = [
+  ["Glassy", "Barely a breath of wind. A long, low swell rolls through.", 0.25],
+  ["Calm", "A light breeze puts ripples on the swell.", 0.6],
+  ["Moderate", "Steady wind. The crests begin to break into white horses.", 1],
+  ["Rough", "The waves stack up and the wind tears foam off their tops.", 1.45],
+  ["Storm", "A full gale. Steep seas, and foam everywhere.", 1.9],
+];
+const ctl = { sea: 2, chop: 1, foam: 1, sun: 0.62 };
+let wind = 1;
+
+function drop(x, z, r, a) {
+  const ci = (x + 1) / 2 * N, cj = (z + 1) / 2 * N, rr = r / 2 * N;
+  for (let j = Math.max(0, Math.floor(cj - rr)); j <= Math.min(N, Math.ceil(cj + rr)); j++)
+    for (let i = Math.max(0, Math.floor(ci - rr)); i <= Math.min(N, Math.ceil(ci + rr)); i++) {
+      const d = Math.hypot(i - ci, j - cj) / rr;
+      if (d < 1) h[idx(i, j)] -= a * 0.5 * (1 + Math.cos(Math.PI * d));
+    }
+}
+function ripple() {
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const k = idx(i, j), c = h[k];
+    const l = i > 0 ? h[k - 1] : c, r = i < N ? h[k + 1] : c, u = j > 0 ? h[k - S] : c, d = j < N ? h[k + S] : c;
+    v[k] = (v[k] + ((l + r + u + d) * 0.25 - c) * 1.7) * damp[k];
+  }
+  for (let k = 0; k < h.length; k++) { if (damp[k] < 0.996) h[k] *= damp[k]; h[k] += v[k]; }
+}
+
+/* ---------- GL ---------- */
+function prog(vs, fs, attrs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t);
+    gl.shaderSource(sh, "#version 300 es\nprecision highp float;\n" + s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+const D = DEPTH.toFixed(2);
+let P;
+try { P = {
+  /* the surface: d = (height, normal.x, normal.z, foam) */
+  surf: prog(`in vec2 xz;in vec4 d;uniform mat4 vp;out vec3 vW;out vec3 vN;out float vF;
+    void main(){vec3 p=vec3(xz.x,d.x,xz.y);vW=p;vN=vec3(d.y,sqrt(max(1.-d.y*d.y-d.z*d.z,0.)),d.z);vF=d.w;gl_Position=vp*vec4(p,1);}`,
+  `in vec3 vW;in vec3 vN;in float vF;uniform vec3 cam,sun;uniform float foamK;out vec4 o;
+    float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+1.),f.x),f.y);}
+    vec3 sky(vec3 d){float t=clamp(d.y*.5+.5,0.,1.);vec3 c=mix(vec3(.78,.84,.88),vec3(.15,.32,.54),pow(t,.8))*(.55+.45*sun.y);
+      float s=max(dot(d,sun),0.);return c+vec3(1.,.95,.85)*pow(s,700.)*8.+vec3(1.,.9,.75)*pow(s,14.)*.22;}
+    void main(){vec3 n=normalize(vN),v=normalize(cam-vW);float f=.02+.98*pow(1.-max(dot(n,v),0.),5.);
+      float sss=clamp(vW.y*5.+.35,0.,1.)*pow(max(dot(-v,sun)*.5+.5,0.),2.);
+      vec3 body=mix(vec3(.01,.13,.22),vec3(.05,.42,.50),clamp(.2+(1.-n.y)*4.+sss*.8,0.,1.));
+      vec3 c=mix(body,sky(reflect(-v,n)),f);
+      float nz=vn(vW.xz*16.)*.6+vn(vW.xz*38.)*.4;float fm=smoothstep(.35,.75,vF*foamK*nz*1.6);
+      c=mix(c,vec3(.93,.97,.98)*(.6+.4*sun.y),fm*.9);o=vec4(c,mix(.9,1.,max(f,fm)));}`, ["xz", "d"]),
+  /* the sea floor: dim, lit where the surface above curves like a lens */
+  floor: prog(`in vec2 xz;in vec4 d;in float c;uniform mat4 vp;out float vC;out vec2 vUv;
+    void main(){vC=c;vUv=xz*.5+.5;gl_Position=vp*vec4(xz.x,-${D},xz.y,1);}`,
+  `in float vC;in vec2 vUv;uniform float time;out vec4 o;
+    float caus(vec2 p,float tm){vec2 i=p;float c=1.;for(int n=0;n<4;n++){float t=tm*(1.-(3.5/float(n+1)));
+      i=p+vec2(cos(t-i.x)+sin(t+i.y),sin(t-i.y)+cos(t+i.x));c+=1./length(vec2(p.x/(sin(i.x+t)/.005),p.y/(cos(i.y+t)/.005)));}
+      c/=4.;c=1.17-pow(c,1.4);return pow(abs(c),8.);}
+    void main(){vec2 p=mod(vUv*6.2832*1.4,6.2832)-250.;float k=caus(p,time*.35);
+      vec3 c=vec3(.02,.08,.13)+vec3(.25,.45,.45)*(k*.12+vC*.25);o=vec4(c,1);}`, ["xz", "d", "c"]),
+  /* the four cut faces: t = (surface height above this column, distance along the face) */
+  wall: prog(`in vec3 pos;in vec2 t;uniform mat4 vp;out float vD;out float vY;out float vS;
+    void main(){vD=t.x-pos.y;vY=pos.y;vS=t.y;gl_Position=vp*vec4(pos,1);}`,
+  `in float vD;in float vY;in float vS;uniform float time;uniform vec3 sun;out vec4 o;
+    void main(){float dd=clamp(vD/${D},0.,1.);vec3 c=mix(vec3(.07,.50,.58),vec3(.005,.05,.11),pow(dd,.6))*(.6+.4*sun.y);
+      float rays=.5+.5*sin(vS*22.+vY*3.+time*.5+sin(vS*6.-time*.3)*2.5);
+      c+=vec3(.07,.15,.16)*rays*pow(1.-dd,2.)*1.2*sun.y;c+=vec3(.75,.95,.97)*exp(-vD*45.)*.8;o=vec4(c,.96);}`, ["pos", "t"]),
+  /* the plinth: flat colour, for its faces and its inked edges */
+  flat: prog(`in vec3 pos;uniform mat4 vp;void main(){gl_Position=vp*vec4(pos,1);}`,
+    `uniform vec4 col;out vec4 o;void main(){o=col;}`, ["pos"]),
+  /* sea light spilling onto the plinth top */
+  glow: prog(`in vec3 pos;uniform mat4 vp;out vec2 u;void main(){u=pos.xz/2.8+.5;gl_Position=vp*vec4(pos,1);}`,
+    `in vec2 u;out vec4 o;void main(){vec2 d=abs(u-.5)*2.;float m=max(d.x,d.y);o=vec4(.12,.45,.5,(1.-smoothstep(.5,1.,m))*.16);}`, ["pos"]),
+}; } catch (e) { console.warn(e); return fail("This graphics card could not build the sea shaders."); }
+
+const buffer = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => {
+  const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b;
+};
+const attrib = (loc, b, size, stride = 0, off = 0) => {
+  gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off);
+};
+
+/* the grid, shared by the surface and the floor */
+const xz = new Float32Array(S * S * 2);
+for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { xz[idx(i, j) * 2] = -1 + i * CELL; xz[idx(i, j) * 2 + 1] = -1 + j * CELL; }
+const gi = [];
+for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  const a = idx(i, j), b = idx(i, j + 1), c = idx(i + 1, j), d = idx(i + 1, j + 1);
+  gi.push(a, b, c, c, b, d);
+}
+const xzB = buffer(xz), giB = buffer(new Uint16Array(gi), gl.ELEMENT_ARRAY_BUFFER);
+const dyn = new Float32Array(S * S * 5);     // height, nx, nz, foam, caustic
+const dynB = buffer(dyn, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+
+const surfVA = gl.createVertexArray(); gl.bindVertexArray(surfVA);
+attrib(0, xzB, 2); attrib(1, dynB, 4, 20, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, giB);
+const floorVA = gl.createVertexArray(); gl.bindVertexArray(floorVA);
+attrib(0, xzB, 2); attrib(2, dynB, 1, 20, 16); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, giB);
+
+/* the cut faces, each listed left to right as seen from outside, so they face outward */
+const edges = [
+  Array.from({ length: S }, (_, i) => idx(i, N)), Array.from({ length: S }, (_, i) => idx(N - i, 0)),
+  Array.from({ length: S }, (_, j) => idx(N, N - j)), Array.from({ length: S }, (_, j) => idx(0, j)),
+];
+const wv = new Float32Array(4 * S * 2 * 5), wi = [];
+edges.forEach((list, w) => list.forEach((g, k) => {
+  const base = (w * S + k) * 2;
+  wv.set([xz[g * 2], 0, xz[g * 2 + 1], 0, k / N], base * 5);
+  wv.set([xz[g * 2], -DEPTH, xz[g * 2 + 1], 0, k / N], (base + 1) * 5);
+  if (k < N) { const t0 = base, b0 = base + 1, t1 = base + 2, b1 = base + 3; wi.push(t0, b0, b1, t0, b1, t1); }
+}));
+const wvB = buffer(wv, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+const wallVA = gl.createVertexArray(); gl.bindVertexArray(wallVA);
+attrib(0, wvB, 3, 20, 0); attrib(1, wvB, 2, 20, 12); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer(new Uint16Array(wi), gl.ELEMENT_ARRAY_BUFFER));
+
+/* the plinth: a top board over a body, like the ones in the room */
+function box(cx, y0, y1, hw, faces, lines) {
+  const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [cx + a * hw, b * hw]);
+  const V = (k, y) => [c[k][0], y, c[k][1]];
+  for (let k = 0; k < 4; k++) {
+    const n = (k + 1) % 4;
+    faces.push(...V(k, y0), ...V(n, y0), ...V(n, y1), ...V(k, y0), ...V(n, y1), ...V(k, y1));
+    lines.push(...V(k, y0), ...V(n, y0), ...V(k, y1), ...V(n, y1), ...V(k, y0), ...V(k, y1));
+  }
+  faces.push(...V(0, y1), ...V(1, y1), ...V(2, y1), ...V(0, y1), ...V(2, y1), ...V(3, y1));
+}
+const pf = [], pl = [];
+box(0, PLINTH - 0.14, PLINTH, 1.45, pf, pl);
+box(0, PLINTH - 4, PLINTH - 0.14, 1.3, pf, pl);
+const plF = gl.createVertexArray(); gl.bindVertexArray(plF); attrib(0, buffer(new Float32Array(pf)), 3);
+const plL = gl.createVertexArray(); gl.bindVertexArray(plL); attrib(0, buffer(new Float32Array(pl)), 3);
+const gy = PLINTH + 0.003, gq = [-1.4, gy, -1.4, 1.4, gy, -1.4, 1.4, gy, 1.4, -1.4, gy, -1.4, 1.4, gy, 1.4, -1.4, gy, 1.4];
+const glowVA = gl.createVertexArray(); gl.bindVertexArray(glowVA); attrib(0, buffer(new Float32Array(gq)), 3);
+gl.bindVertexArray(null);
+
+/* ---------- each frame: swell + ripples into the buffers ---------- */
+function build(t) {
+  wind += (SEAS[ctl.sea][2] - wind) * 0.02;
+  const amp = 0.2 * wind;
+  const ws = waves.map((w) => w.A * wind * (w.L < 1 ? (0.6 + wind * 0.4) * ctl.chop : 1));
+  for (let j = 0; j < S; j++) {
+    const z = -1 + j * CELL;
+    for (let i = 0; i < S; i++) {
+      const x = -1 + i * CELL;
+      let y = 0;
+      for (let n = 0; n < 6; n++) {
+        const w = waves[n], s = (Math.sin(w.kx * x + w.kz * z - w.om * t + w.ph) + 1) * 0.5;
+        y += ws[n] * (2 * Math.pow(s, w.s) - 1);
+      }
+      const k = idx(i, j);
+      dyn[k * 5 + 3] = Math.max(0, Math.min(1, (y / amp - 0.45) / 0.4)) * Math.min(1, wind);
+      Hs[k] = y + h[k];
+    }
+  }
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const k = idx(i, j), c = Hs[k];
+    const l = i > 0 ? Hs[k - 1] : c, r = i < N ? Hs[k + 1] : c, u = j > 0 ? Hs[k - S] : c, d = j < N ? Hs[k + S] : c;
+    const nx = (l - r) / (2 * CELL), nz = (u - d) / (2 * CELL), m = 1 / Math.hypot(nx, 1, nz);
+    const o = k * 5;
+    dyn[o] = c; dyn[o + 1] = nx * m; dyn[o + 2] = nz * m;
+    dyn[o + 3] = Math.min(1, dyn[o + 3] + Math.abs(v[k]) * 40);   // churned water foams too
+    dyn[o + 4] = Math.max(-0.35, Math.min(1.4, -(l + r + u + d - 4 * c) * 90));
+  }
+  edges.forEach((list, w) => list.forEach((g, k) => {
+    const o = (w * S + k) * 10;
+    wv[o + 1] = Hs[g]; wv[o + 3] = wv[o + 8] = Hs[g];
+  }));
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn);
+  gl.bindBuffer(gl.ARRAY_BUFFER, wvB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, wv);
+}
+
+/* ---------- camera ---------- */
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (a) => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
+const FOV = 0.62;
+let theta = 0.62, phi = 0.36, dist = 7, aspect = 1, target = [0, -0.75, 0], eye, basis, vp;
+function camera() {
+  eye = [target[0] + dist * Math.cos(phi) * Math.sin(theta), target[1] + dist * Math.sin(phi), target[2] + dist * Math.cos(phi) * Math.cos(theta)];
+  const z = unit(sub(eye, target)), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
+  basis = { x, y, z };
+  const V = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  const f = 1 / Math.tan(FOV / 2), n = 0.1, fa = 60;
+  const Pm = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
+  vp = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += Pm[k * 4 + r] * V[c * 4 + k]; vp[c * 4 + r] = s; }
+}
+/** Where the pointer's ray meets the sea's resting plane, if it lands on the block */
+function waterAt(e) {
+  const t = Math.tan(FOV / 2), nx = (e.clientX / innerWidth * 2 - 1) * t * aspect, ny = (1 - e.clientY / innerHeight * 2) * t;
+  const d = [0, 1, 2].map((k) => -basis.z[k] + basis.x[k] * nx + basis.y[k] * ny);
+  if (d[1] >= -1e-4) return null;
+  const s = -eye[1] / d[1], x = eye[0] + d[0] * s, z = eye[2] + d[2] * s;
+  return Math.abs(x) < 1 && Math.abs(z) < 1 ? { x, z } : null;
+}
+function setup() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(innerWidth * dpr)); cv.height = Math.max(1, Math.round(innerHeight * dpr));
+  aspect = innerWidth / innerHeight;
+  dist = 7.6 * Math.max(1, 0.9 / aspect);
+  camera();
+}
+
+/* ---------- controls ---------- */
+const name = document.getElementById("name"), desc = document.getElementById("desc");
+[["k-sea", "sea"], ["k-chop", "chop"], ["k-foam", "foam"], ["k-sun", "sun"]].forEach(([id, k]) => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => {
+    ctl[k] = +el.value;
+    if (k === "sea") { name.textContent = SEAS[ctl.sea][0]; desc.textContent = SEAS[ctl.sea][1]; }
+  });
+});
+let rain = false;
+const bRain = document.getElementById("b-rain");
+const setRain = (on) => { rain = on; bRain.setAttribute("aria-pressed", on); };
+const bigDrop = () => drop((Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.2, 0.35, 0.22);
+const calm = () => { h.fill(0); v.fill(0); };
+document.getElementById("b-drop").addEventListener("click", bigDrop);
+bRain.addEventListener("click", () => setRain(!rain));
+document.getElementById("b-calm").addEventListener("click", calm);
+
+let mode = null, last = null;
+cv.addEventListener("pointerdown", (e) => {
+  cv.setPointerCapture(e.pointerId);
+  const w = waterAt(e);
+  if (w) { mode = "stir"; cv.classList.add("stir"); drop(w.x, w.z, 0.12, 0.06); last = w; }
+  else { mode = "turn"; last = { x: e.clientX, y: e.clientY }; }
+});
+cv.addEventListener("pointermove", (e) => {
+  if (mode === "turn") {
+    theta -= (e.clientX - last.x) * 0.006;
+    phi = Math.max(0.12, Math.min(1.35, phi + (e.clientY - last.y) * 0.005));
+    last = { x: e.clientX, y: e.clientY }; camera();
+  } else if (mode === "stir") {
+    const w = waterAt(e);
+    if (!w) return;
+    const n = Math.ceil(Math.hypot(w.x - last.x, w.z - last.z) / 0.04);
+    for (let s = 1; s <= n; s++) drop(last.x + (w.x - last.x) * s / n, last.z + (w.z - last.z) * s / n, 0.08, 0.012);
+    last = w;
+  }
+});
+const end = () => { mode = null; cv.classList.remove("stir"); };
+cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { parent.postMessage("museum:close", location.origin); return; }
+  const k = e.key.toLowerCase();
+  if (k === "d" || k === " ") { e.preventDefault(); bigDrop(); }
+  else if (k === "r") setRain(!rain);
+  else if (k === "c") calm();
+});
+let rt;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+
+/* ---------- drawing ---------- */
+const use = (Q, un) => {
+  gl.useProgram(Q.p);
+  for (const n in un) {
+    const l = Q.u[n], x = un[n];
+    if (l == null) continue;
+    if (typeof x === "number") gl.uniform1f(l, x);
+    else if (x.length === 16) gl.uniformMatrix4fv(l, false, x);
+    else if (x.length === 4) gl.uniform4fv(l, x);
+    else gl.uniform3fv(l, x);
+  }
+};
+let time = 0;
+function frame() {
+  time += 1 / 60;
+  if (rain && Math.random() < 0.12) drop((Math.random() - 0.5) * 1.9, (Math.random() - 0.5) * 1.9, 0.05 + Math.random() * 0.05, 0.015 + Math.random() * 0.025);
+  ripple(); ripple();
+  build(time);
+
+  const el = ctl.sun, sun = unit([-0.45, el * 1.6 + 0.05, -0.55]);
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.043, 0.039, 0.039, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.depthMask(true);
+
+  /* plinth: faces in the room's dark, edges inked in */
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+  use(P.flat, { vp, col: [0.043, 0.039, 0.039, 1] }); gl.bindVertexArray(plF); gl.drawArrays(gl.TRIANGLES, 0, pf.length / 3);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  use(P.flat, { vp, col: [0.91, 0.886, 0.84, 0.55] }); gl.bindVertexArray(plL); gl.drawArrays(gl.LINES, 0, pl.length / 3);
+  gl.depthMask(false);
+  use(P.glow, { vp }); gl.bindVertexArray(glowVA); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+
+  /* the sea */
+  use(P.floor, { vp, time }); gl.bindVertexArray(floorVA); gl.drawElements(gl.TRIANGLES, gi.length, gl.UNSIGNED_SHORT, 0);
+  gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.depthMask(false);
+  use(P.wall, { vp, time, sun }); gl.bindVertexArray(wallVA); gl.drawElements(gl.TRIANGLES, wi.length, gl.UNSIGNED_SHORT, 0);
+  gl.depthMask(true);
+  use(P.surf, { vp, cam: eye, sun, foamK: ctl.foam }); gl.bindVertexArray(surfVA); gl.drawElements(gl.TRIANGLES, gi.length, gl.UNSIGNED_SHORT, 0);
+  requestAnimationFrame(frame);
+}
+
+setup();
+for (let n = 0; n < 6; n++) drop((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, 0.15, 0.05);
+cv.focus();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

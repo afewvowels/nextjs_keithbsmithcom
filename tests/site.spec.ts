@@ -86,6 +86,23 @@ test("Assignment 04 plays in the screening room, and Escape closes it", async ({
   expect(errors).toEqual([]);
 });
 
+test("the AI Playground hangs the Chameleon, with a Play button", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#chameleon");
+  await expect(page.locator(".where")).toHaveText(/Gallery 04/);
+  await expect(panel(page)).toHaveClass(/open/);
+  await expect(panel(page).getByRole("heading", { name: "Chameleon", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "▶ Play" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("the Chameleon's Unity build is served as a static page", async ({ page }) => {
+  const res = await page.goto("/games/chameleon/index.html");
+  expect(res?.status()).toBe(200);
+  await expect(page).toHaveTitle("Chameleon");
+  await expect(page.getByRole("button", { name: "Randomize" })).toBeAttached();
+});
+
 test("the game is served as a static page for phones", async ({ page }) => {
   const res = await page.goto("/games/assignment-04/index.html");
   expect(res?.status()).toBe(200);
@@ -161,6 +178,7 @@ test("Ember burns on its plinth as a drawing, and Play lights the real fire", as
   await page.goto("/galleries/3d-and-animation");
   // one plinth still holds a snowglobe (Shatter); Ember's holds the burning orb
   await expect(page.locator(".room .globe .flame-svg")).toHaveCount(1);
+  await expect(page.locator(".room .globe .water-svg")).toHaveCount(1);
   await expect(page.locator(".room .globe .flame-svg animate").first()).toBeAttached();
 
   await page.goto("/galleries/3d-and-animation#ember");
@@ -174,6 +192,25 @@ test("Ember burns on its plinth as a drawing, and Play lights the real fire", as
   const fire = page.frameLocator(".theatre iframe");
   await expect(fire.locator("canvas#gl")).toBeAttached();
   await expect(fire.getByRole("button", { name: /Stoke/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("Swell stands on its plinth as a block of sea, and Play sets the waves rolling", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/3d-and-animation#swell");
+  await expect(panel(page).getByRole("heading", { name: "Swell", level: 2 })).toBeVisible();
+  const close = page.locator(".crisp");
+  await expect(close.locator(".water-svg")).toBeAttached();
+  await expect(close).toHaveClass(/shake/);
+
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const sea = page.frameLocator(".theatre iframe");
+  await expect(sea.locator("canvas#gl")).toBeAttached();
+  await sea.locator("#k-sea").fill("4");
+  await expect(sea.locator("h1#name")).toHaveText("Storm");
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
