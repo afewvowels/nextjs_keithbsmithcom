@@ -353,6 +353,24 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch it drive; New road lays a fresh one. Camera switches between chase, drone and orbit, and Its eyes shows the six points it steers by.",
     },
   },
+  "line-follower": {
+    id: "line-follower",
+    title: "Line Follower",
+    catalogue: "unity_ml-agents_exhibits · Line Follower",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum on a camera · the trained network runs here in JavaScript",
+    art: "linefollower",
+    tag: "Trained agent, camera",
+    label: [
+      "A small orange rover on a white floor, with a camera on a mast looking down just ahead of its nose. That picture, 64 by 48 grey pixels, is all it sees of the world, along with how fast its own two wheels are turning. It drives each wheel on its own, like a real line-following robot: both forward to go straight, one faster than the other to turn.",
+      "It was the first agent here to learn from pixels. It was paid for every metre along the tape and lost its pay for drifting off it, and learned in five lessons, from wide tape on a gentle loop to 4 cm tape with bends as tight as 30 cm. It reached the hardest lesson in about two million steps; in testing it drove twenty minutes of the hardest loops at 56 metres a minute without losing the line once.",
+      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: two layers that read the picture, then three of 256, and two numbers out, 25 times a second. It has never seen a crossing, a star or the end of a strip of tape, so try the shapes, or draw your own and see what it makes of them.",
+    ],
+    play: {
+      src: "/games/line-follower/index.html",
+      title: "Line Follower",
+      needs: "Watch it drive, or press Draw and lay your own tape. Shapes has a figure eight, a clover, a star, a circuit and a spiral; drag the rover to put it somewhere else. Its eyes shows the picture it steers by.",
+    },
+  },
   biplane: {
     id: "biplane",
     title: "Biplane",
@@ -406,7 +424,7 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: [null, "biplane", "chameleon", "cube-guy", "doom-clone", "infinite-road"],
+    works: ["line-follower", "biplane", "chameleon", "cube-guy", "doom-clone", "infinite-road"],
     plinths: [2],
     archive: ["parking-lot"],
     plan: { x: 310, y: 175, w: 270, h: 132 },

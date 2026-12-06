@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line Follower</title>
+<style>
+  /* Line Follower: a trained rover on a white floor, seen from above. Museum chrome, clean floor. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --lens: #2f7cf6; --shell: #f06a2e; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f7f6f2; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#floor { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  canvas#floor.drawing { cursor: crosshair; }
+  canvas#floor.grab { cursor: grab; }
+  canvas#floor.grabbing { cursor: grabbing; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #eyes { right: 18px; top: 46px; padding: 8px; border-radius: 10px; background: rgba(253, 252, 249, 0.9);
+    border: 1px solid var(--ink); pointer-events: none; font-variant-numeric: tabular-nums; }
+  #eyes canvas { display: block; width: 192px; height: 144px; image-rendering: pixelated; image-rendering: crisp-edges;
+    border: 1px solid rgba(42, 40, 37, 0.35); background: #fff; }
+  #eyes .cap { font-size: 11px; color: var(--soft); margin: 5px 0 2px; }
+  #eyes .row { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11px; color: var(--soft); }
+  #eyes .row span { width: 30px; }
+  #eyes .track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: rgba(42, 40, 37, 0.15); overflow: hidden; }
+  #eyes .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: var(--ink); }
+  #eyes .spd { font-size: 12px; color: var(--soft); margin-top: 4px; }
+  #eyes .spd b { color: var(--ink); font-size: 16px; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--ink); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 0 6px rgba(253, 252, 249, 0.95); padding: 0 16px; }
+  @media (max-width: 900px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+    .hint { bottom: 122px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+    #eyes { top: 84px; right: 10px; padding: 6px; }
+    #eyes canvas { width: 128px; height: 96px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="floor" tabindex="0" aria-label="Seen from above: a small orange two-wheeled rover, driven by a trained agent, following black tape on a white floor"></canvas>
+<div class="ui top"><div><b>Line Follower</b><span id="status" aria-live="polite"></span></div><div id="score"></div></div>
+<div class="ui" id="eyes" aria-hidden="true">
+  <canvas id="eye" width="64" height="48"></canvas>
+  <div class="cap">What it sees: 64 × 48 grey pixels</div>
+  <div class="row"><span>left</span><div class="track"><div class="fill" id="lbar"></div></div></div>
+  <div class="row"><span>right</span><div class="track"><div class="fill" id="rbar"></div></div></div>
+  <div class="spd"><b id="speed">0.00</b> m/s</div>
+</div>
+<p class="ui hint" id="hint">It sees only the picture in the corner, from a camera on its mast, and drives each wheel. Press Draw and lay your own tape.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="new">New loop</button>
+  <button id="lesson">Lesson: Pro</button>
+  <button id="shape">Shapes</button>
+  <button id="draw" aria-pressed="false">Draw</button>
+  <button id="clear">Clear</button>
+  <button id="tape">Tape: 4 cm</button>
+  <button id="speedbtn">Speed: 1×</button>
+  <button id="view">View: Floor</button>
+  <button id="eyesbtn" aria-pressed="true">Its eyes</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAIN_Q = "%%BRAIN%%";
+const BRAIN_SCALES = "%%SCALES%%";
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const decide = makeBrain(dequantize(new Int8Array(bytes(BRAIN_Q).buffer), new Float32Array(bytes(BRAIN_SCALES).buffer)));
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------------- State ---------------- */
+const LESSONS = [["Oval", 0], ["Wavy", 0.25], ["Twisty", 0.5], ["Hairpins", 0.75], ["Pro", 1]];
+const TAPES = [0.08, 0.07, 0.06, 0.05, 0.04];
+const SPEEDS = [1, 2, 4, 0.5];
+const VIEWS = ["Floor", "Follow"];
+const SHAPE_NAMES = Object.keys(SHAPES);
+let lessonIdx = 4, shapeIdx = 0, tapeIdx = 4, speedIdx = 0, viewIdx = 0, showEyes = true, drawMode = false, paused = false;
+let trackKind = "loop", strokes = [], floor = makeFloor([], TAPES[tapeIdx]);
+let rover = makeRover(), steps = 0, offTime = 0, lostCount = 0, onTapeM = 0, lostNow = false;
+const act = [0, 0], view = new Float32Array(LF.width * LF.height);
+let trail = [], rescueFlash = 0, lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+
+function setTape(i) { tapeIdx = i; $("tape").textContent = `Tape: ${Math.round(TAPES[i] * 100)} cm`; floor = makeFloor(strokes, TAPES[i]); }
+function setKind(k) {
+  trackKind = k;
+  $("shape").textContent = k === "shape" ? `Shape: ${SHAPE_NAMES[shapeIdx]}` : "Shapes";
+}
+function resetScore() { onTapeM = 0; lostCount = 0; offTime = 0; lostNow = false; trail = []; }
+function placeOn(stroke, index = 0, dir = 1, jitter = 0) {
+  const n = stroke.n, i = index % n, j = stroke.closed ? (i + 1) % n : Math.min(i + 1, n - 1), i0 = j === i ? i - 1 : i;
+  let tx = stroke.xs[j] - stroke.xs[i0], ty = stroke.ys[j] - stroke.ys[i0];
+  const l = Math.hypot(tx, ty) || 1; tx = tx / l * dir; ty = ty / l * dir;
+  rover = makeRover(stroke.xs[i], stroke.ys[i], Math.atan2(tx, ty) + jitter);
+  steps = 0; act[0] = act[1] = 0; snapCamera = true;
+}
+
+function stopDrawing() { if (drawMode) $("draw").click(); }
+function newLoop() {
+  stopDrawing();
+  const [name, d] = LESSONS[lessonIdx];
+  const rand = lfRng((Math.random() * 4294967296) >>> 0);
+  const { stroke, settings } = generatedLoop(d, rand);
+  strokes = [stroke];
+  setTape(nearestTapeIdx(settings.lineWidth));
+  placeOn(stroke, Math.floor(rand() * stroke.n), rand() < 0.5 ? 1 : -1, (rand() * 2 - 1) * 0.15);
+  resetScore();
+  setStatus(`${name} loop, like lesson ${lessonIdx + 1} of its training`);
+  setKind("loop");
+}
+function nearestTapeIdx(w) { let b = 0; TAPES.forEach((t, i) => { if (Math.abs(t - w) < Math.abs(TAPES[b] - w)) b = i; }); return b; }
+
+function loadShape() {
+  stopDrawing();
+  const name = SHAPE_NAMES[shapeIdx];
+  const stroke = SHAPES[name]();
+  strokes = [stroke];
+  setTape(tapeIdx);
+  placeOn(stroke, 0, 1);
+  resetScore();
+  const note = { "Figure 8": "it never saw a crossing in training", "Star": "points far sharper than anything it trained on",
+    "Spiral": "an open strip: it never saw an end", "Circuit": "a chicane and tight corners", "Clover": "three lobes, bending in and out" }[name];
+  setStatus(`${name}: ${note}`);
+  setKind("shape");
+}
+
+/* ---------------- Driving (as LineFollowerAgent.cs, except losing the line puts it back on the tape) ---------------- */
+function tick() {
+  if (!strokes.length) return;
+  if (steps % LF.decisionPeriod === 0) {
+    renderView(floor, rover, view);
+    decide(view, [rover.vl / LF.maxSpeed, rover.vr / LF.maxSpeed], act);
+    eyeDirty = true;
+  }
+  const px = rover.x, py = rover.y;
+  roverStep(rover, act[0], act[1]);
+  steps++;
+  const nt = nearestTape(floor, rover.x, rover.y);
+  if (nt && nt.offset <= LF.lostDistance) {
+    onTapeM += Math.hypot(rover.x - px, rover.y - py);
+    offTime = 0; lostNow = false;
+  } else if ((offTime += LF.dt) > 1.0) {
+    const p = rescuePose(floor, rover);
+    if (p) { rover = makeRover(p.x, p.y, p.h); act[0] = act[1] = 0; steps = 0; }
+    lostCount++; offTime = 0; rescueFlash = 1; lostNow = false;
+    trail.push(null);
+  } else lostNow = true;
+  if (steps % 5 === 0) { trail.push([rover.x, rover.y]); if (trail.length > 400) trail.shift(); }
+}
+
+/* ---------------- Drawing the floor ---------------- */
+const canvas = $("floor"), ctx = canvas.getContext("2d");
+const eyeCanvas = $("eye"), eyeCtx = eyeCanvas.getContext("2d"), eyeImg = eyeCtx.createImageData(LF.width, LF.height);
+let dpr = 1, W = 0, H = 0, cam = { x: 0, y: 0, s: 60 }, snapCamera = true, eyeDirty = true;
+function resize() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  snapCamera = true;
+  const bar = document.getElementById("bar");
+  if (bar) document.getElementById("hint").style.bottom = `${Math.round(H - bar.getBoundingClientRect().top + 10)}px`;
+}
+addEventListener("resize", resize);
+resize();
+
+const toScreen = (x, y) => [W / 2 + (x - cam.x) * cam.s, H / 2 - (y - cam.y) * cam.s];
+const toWorld = (sx, sy) => [cam.x + (sx - W / 2) / cam.s, cam.y - (sy - H / 2) / cam.s];
+
+function targetCamera() {
+  if (!strokes.length) return { x: rover.x, y: rover.y, s: Math.min(W, H) / 9 };   // room to draw
+  if (VIEWS[viewIdx] === "Follow") return { x: rover.x, y: rover.y, s: Math.min(W, H) / 3.2 };
+  let x0 = rover.x, x1 = rover.x, y0 = rover.y, y1 = rover.y;
+  for (const st of strokes) for (let i = 0; i < st.n; i += 8) {
+    x0 = Math.min(x0, st.xs[i]); x1 = Math.max(x1, st.xs[i]); y0 = Math.min(y0, st.ys[i]); y1 = Math.max(y1, st.ys[i]);
+  }
+  // leave room for the title, the eye panel and the buttons
+  let padTop = 70, padSide = 240;
+  const padBottom = Math.max(80, H - $("bar").getBoundingClientRect().top + 12);
+  if (W <= 720) { padSide = 20; padTop = showEyes ? $("eyes").getBoundingClientRect().bottom + 10 : 90; }
+  const s = Math.min((W - 2 * padSide) / Math.max(1, x1 - x0 + 0.6), (H - padTop - padBottom) / Math.max(1, y1 - y0 + 0.6));
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 - (padBottom - padTop) / 2 / s, s: Math.min(s, 400) };
+}
+
+function drawStroke(st, color, width) {
+  ctx.beginPath();
+  for (let i = 0; i < st.n; i++) {
+    const [sx, sy] = toScreen(st.xs[i], st.ys[i]);
+    if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
+  }
+  if (st.closed) ctx.closePath();
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "butt"; ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+function render(dt) {
+  const t = sketch || dragging ? cam : targetCamera();   // hold still while you draw or carry the rover
+  if (snapCamera) { cam = t; snapCamera = false; }
+  else { const k = 1 - Math.exp(-4 * dt); cam.x += (t.x - cam.x) * k; cam.y += (t.y - cam.y) * k; cam.s += (t.s - cam.s) * k; }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#f7f6f2"; ctx.fillRect(0, 0, W, H);
+  // a faint metre grid, so you can tell how big it all is
+  const [wx0, wy1] = toWorld(0, 0), [wx1, wy0] = toWorld(W, H);
+  ctx.strokeStyle = "rgba(42, 40, 37, 0.06)"; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = Math.floor(wx0); x <= wx1; x++) { const [sx] = toScreen(x, 0); ctx.moveTo(Math.round(sx) + 0.5, 0); ctx.lineTo(Math.round(sx) + 0.5, H); }
+  for (let y = Math.floor(wy0); y <= wy1; y++) { const [, sy] = toScreen(0, y); ctx.moveTo(0, Math.round(sy) + 0.5); ctx.lineTo(W, Math.round(sy) + 0.5); }
+  ctx.stroke();
+
+  // tape
+  for (const st of strokes) drawStroke(st, "#1d1c1b", Math.max(1.2, floor.lineWidth * cam.s));
+  if (sketch && sketch.length > 1) {
+    ctx.beginPath();
+    sketch.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); });
+    ctx.strokeStyle = "rgba(29, 28, 27, 0.55)"; ctx.lineWidth = Math.max(1.2, floor.lineWidth * cam.s); ctx.lineCap = "round"; ctx.stroke();
+    const [ax, ay] = toScreen(sketch[0][0], sketch[0][1]);
+    ctx.beginPath(); ctx.arc(ax, ay, 0.35 * cam.s, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(47, 124, 246, 0.5)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // trail
+  ctx.lineWidth = Math.max(1, 0.012 * cam.s); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1], b = trail[i];
+    if (!a || !b) continue;
+    ctx.strokeStyle = `rgba(240, 106, 46, ${0.35 * i / trail.length})`;
+    const [ax, ay] = toScreen(a[0], a[1]), [bx, by] = toScreen(b[0], b[1]);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  }
+
+  if (strokes.length && showEyes) {
+    // what the camera covers on the floor
+    const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => viewRay(rover, u, v));
+    if (corners.every(Boolean)) {
+      ctx.beginPath();
+      corners.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); });
+      ctx.closePath();
+      ctx.fillStyle = "rgba(47, 124, 246, 0.10)"; ctx.fill();
+      ctx.strokeStyle = "rgba(47, 124, 246, 0.6)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  drawRover();
+
+  // scale bar
+  const m = cam.s >= 120 ? 0.5 : 1, len = m * cam.s;
+  ctx.fillStyle = "rgba(42, 40, 37, 0.75)"; ctx.font = "11px Helvetica Neue, Helvetica, Arial, sans-serif";
+  ctx.fillRect(18, H - 30, len, 2);
+  ctx.fillRect(18, H - 34, 1, 10); ctx.fillRect(18 + len - 1, H - 34, 1, 10);
+  ctx.fillText(m === 1 ? "1 m" : "50 cm", 18, H - 38);
+}
+
+function drawRover() {
+  const [sx, sy] = toScreen(rover.x, rover.y), s = cam.s;
+  ctx.save();
+  ctx.translate(sx, sy); ctx.rotate(rover.h); ctx.scale(s, s);
+  // local: right = +x, forward = -y, metres
+  ctx.fillStyle = "rgba(42, 40, 37, 0.16)";
+  roundRect(-0.12 + 0.012, -0.10 + 0.018, 0.24, 0.27, 0.035); ctx.fill();
+  ctx.fillStyle = "#26252a";
+  for (const x of [-0.15, 0.15]) { roundRect(x - 0.014, -0.045, 0.028, 0.09, 0.008); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(0, 0.13, 0.02, 0, Math.PI * 2); ctx.fill();
+  const lost = lostNow || rescueFlash > 0;
+  ctx.fillStyle = "#f06a2e";
+  roundRect(-0.11, -0.10, 0.22, 0.26, 0.03); ctx.fill();
+  ctx.lineWidth = 1.2 / s; ctx.strokeStyle = lost ? `rgba(198, 47, 34, ${0.6 + 0.4 * Math.sin(performance.now() / 80)})` : "#2a2825";
+  if (lost) ctx.lineWidth = 2.4 / s;
+  ctx.stroke();
+  ctx.fillStyle = "#1f1e22"; roundRect(-0.08, -0.03, 0.16, 0.16, 0.02); ctx.fill();
+  ctx.fillStyle = "#26252a"; roundRect(-0.03, -0.135, 0.06, 0.05, 0.008); ctx.fill();
+  ctx.fillStyle = "#2f7cf6"; ctx.beginPath(); ctx.arc(0, -0.135, 0.013, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function updatePanel() {
+  $("eyes").hidden = !showEyes;
+  if (showEyes && eyeDirty) {
+    const d = eyeImg.data;
+    for (let i = 0; i < view.length; i++) { const g = view[i] * 255; d[4 * i] = d[4 * i + 1] = d[4 * i + 2] = g; d[4 * i + 3] = 255; }
+    eyeCtx.putImageData(eyeImg, 0, 0);
+    eyeDirty = false;
+  }
+  const bar = (el, v) => { el.style.left = v >= 0 ? "50%" : `${50 + v * 50}%`; el.style.width = `${Math.abs(v) * 50}%`; };
+  bar($("lbar"), rover.vl / LF.maxSpeed); bar($("rbar"), rover.vr / LF.maxSpeed);
+  $("speed").textContent = (Math.abs(rover.vl + rover.vr) / 2).toFixed(2);
+  $("score").textContent = strokes.length ? `${onTapeM.toFixed(1)} m along the tape · lost it ${lostCount} ${lostCount === 1 ? "time" : "times"}` : "";
+  if (!strokes.length) setStatus(drawMode ? "Draw some tape: drag across the floor" : "No tape. Press Draw, pick a Shape or a New loop");
+}
+
+/* ---------------- Pointer: draw tape, or pick up the rover ---------------- */
+let sketch = null, dragging = false, dragPrev = null;
+function pointerWorld(e) { const r = canvas.getBoundingClientRect(); return toWorld(e.clientX - r.left, e.clientY - r.top); }
+canvas.addEventListener("pointerdown", (e) => {
+  const [x, y] = pointerWorld(e);
+  if (drawMode) { sketch = [[x, y]]; canvas.setPointerCapture(e.pointerId); return; }
+  if (Math.hypot(x - rover.x, y - rover.y) < Math.max(0.25, 22 / cam.s)) {
+    dragging = true; dragPrev = [x, y]; canvas.setPointerCapture(e.pointerId); canvas.className = "grabbing";
+  }
+});
+canvas.addEventListener("pointermove", (e) => {
+  const [x, y] = pointerWorld(e);
+  if (sketch) {
+    const last = sketch[sketch.length - 1];
+    if (Math.hypot(x - last[0], y - last[1]) > Math.max(0.03, 3 / cam.s)) sketch.push([x, y]);
+    return;
+  }
+  if (dragging) {
+    const dx = x - dragPrev[0], dy = y - dragPrev[1];
+    if (Math.hypot(dx, dy) > 0.02) { rover.h = Math.atan2(dx, dy); dragPrev = [x, y]; }
+    rover.x = x; rover.y = y; rover.vl = rover.vr = 0; act[0] = act[1] = 0; offTime = 0;
+    return;
+  }
+  if (!drawMode) canvas.className = Math.hypot(x - rover.x, y - rover.y) < Math.max(0.25, 22 / cam.s) ? "grab" : "";
+});
+function endPointer() {
+  if (sketch) {
+    const pts = sketch; sketch = null;
+    let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (len >= 0.3 && pts.length >= 2) {
+      const a = pts[0], b = pts[pts.length - 1];
+      const closed = len > 1.5 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.35;
+      const st = strokeFromPoints(pts, closed);
+      const first = !strokes.length;
+      setKind("drawn");
+      strokes.push(st);
+      floor = makeFloor(strokes, TAPES[tapeIdx]);
+      if (first) { placeOn(st, 0, 1); resetScore(); }
+      setStatus(`Your tape: ${strokes.length} ${strokes.length === 1 ? "strip" : "strips"}, ${strokes.reduce((m, s) => m + s.length, 0).toFixed(1)} m`);
+    }
+  }
+  if (dragging) { dragging = false; canvas.className = ""; steps = 0; }
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+
+/* ---------------- Controls and loop ---------------- */
+$("new").addEventListener("click", newLoop);
+$("lesson").addEventListener("click", (e) => { lessonIdx = (lessonIdx + 1) % LESSONS.length; e.currentTarget.textContent = `Lesson: ${LESSONS[lessonIdx][0]}`; newLoop(); });
+$("shape").addEventListener("click", () => {
+  if (trackKind === "shape") shapeIdx = (shapeIdx + 1) % SHAPE_NAMES.length;
+  loadShape();
+});
+$("draw").addEventListener("click", (e) => {
+  drawMode = !drawMode; e.currentTarget.setAttribute("aria-pressed", String(drawMode));
+  canvas.className = drawMode ? "drawing" : "";
+  if (drawMode) { setStatus(strokes.length ? "Drawing: drag to add tape (end near the start to close a loop)" : "Draw some tape: drag across the floor"); $("hint").style.opacity = "0"; }
+});
+$("clear").addEventListener("click", () => { strokes = []; floor = makeFloor([], TAPES[tapeIdx]); resetScore(); rover.vl = rover.vr = 0; act[0] = act[1] = 0;
+  if (!drawMode) $("draw").click(); });
+$("tape").addEventListener("click", () => setTape((tapeIdx + 1) % TAPES.length));
+$("speedbtn").addEventListener("click", (e) => { speedIdx = (speedIdx + 1) % SPEEDS.length; e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`; });
+$("view").addEventListener("click", (e) => { viewIdx = (viewIdx + 1) % VIEWS.length; e.currentTarget.textContent = `View: ${VIEWS[viewIdx]}`; });
+$("eyesbtn").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.target instanceof HTMLButtonElement && (e.code === "Space" || e.code === "Enter")) return;
+  const k = { KeyN: "new", KeyL: "lesson", KeyS: "shape", KeyD: "draw", KeyC: "clear", KeyT: "tape", KeyF: "speedbtn", KeyV: "view", KeyE: "eyesbtn" }[e.code];
+  if (k) $(k).click();
+  if (e.code === "Space") { paused = !paused; setStatus(paused ? "Paused (Space to go)" : lastStatus); e.preventDefault(); }
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("shape") && SHAPES[params.get("shape")]) { shapeIdx = SHAPE_NAMES.indexOf(params.get("shape")); loadShape(); }
+else newLoop();
+
+let last = performance.now(), acc = 0;
+function frameLoop(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now;
+  if (!paused && !dragging) {
+    acc += dt * SPEEDS[speedIdx];
+    let n = 0;
+    while (acc >= LF.dt && n++ < 400) { tick(); acc -= LF.dt; }
+    if (acc > LF.dt) acc = 0;
+  }
+  if (rescueFlash > 0) rescueFlash = Math.max(0, rescueFlash - dt * 1.5);
+  render(dt);
+  updatePanel();
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 14000);
+</script>
+</body>
+</html>
