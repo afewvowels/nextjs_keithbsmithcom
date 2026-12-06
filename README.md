@@ -18,7 +18,7 @@ The site is a line drawing of a gallery you can stand inside. Move the mouse and
 
 In the room, Shatter is sealed in a snowglobe, and the other three stand on their plinths as animated line drawings (`lib/water.ts`, `lib/cloud.ts`, `lib/flame.ts`). Swell, Cumulus and Ember are hand-written single files, so each `index.html` is its own source.
 
-**Now showing in Gallery 04, AI Playground:**
+**In Gallery 04, AI Playground** (it rehangs itself daily, eight at a time, in the order they were made; see "The daily rotation" below):
 - **Chameleon**: a small neural network, trained with Unity ML-Agents, that matches its colour to a swatch. `games-src/chameleon/build.py` bakes the trained `.onnx` and the mesh (`.glb`) from `unity_ml-agents_exhibits` into one page
 - **Cube Guy**: a trained agent that pushes a ball into a goal, after a 2019 warehouse experiment. `games-src/cubeguy/build.py` bakes the trained `.onnx` and his face texture into one page; the physics is `CubeGuyWorld.cs`, copied into the page line for line
 - **Doom Clone**: a trained agent that clears procedural rooms and walks out, drawn as a retro raycaster. `games-src/doom/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/doom/src/core.js` is `DoomWorld.cs` in JavaScript
@@ -26,9 +26,9 @@ In the room, Shatter is sealed in a snowglobe, and the other three stand on thei
 - **Biplane**: a trained pilot flying an endless course of rings over patchwork farmland, with the scenery in soft focus. `games-src/biplane/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/biplane/src/core.js` is `BiplaneFlight.cs` + `RingCourse.cs` + the agent's observations in JavaScript (the same as `sim/biplane/biplane_core.js` in `unity_ml-agents_exhibits`), and `node games-src/biplane/test.js public/games/biplane/index.html` flies the baked brain through 200 one-minute courses to check the copy
 - **Line Follower**: a trained rover that follows black tape on a white floor using only a 64 x 48 grey camera picture; you can draw your own tape or pick a shape. `games-src/line-follower/build.py` bakes the trained `.onnx` (as int8, one scale per row) into one page; `games-src/line-follower/src/core.js` is `LineTrack.cs` + `LineFollowerAgent.cs` + its camera in JavaScript (the same as `sim/line_follower/line_core.js` in `unity_ml-agents_exhibits`), and `node games-src/line-follower/test.js public/games/line-follower/index.html` drives the baked brain round 20 of the hardest loops and each shape to check the copy
 
-On the AI Playground's floor plinths:
 - **Parking Lot**: a trained driver that finds its green space in a procedural car park and parks in it, nose in or tail in, reversing and three-point turning when it has to. Three drivers to pick from: Student (an early checkpoint that bumps things), Careful (the finished one) and Maniac (trained with bumps free; its front is a ramp that flings parked cars into the air). `games-src/parking-lot/build.py` bakes the three trained `.onnx` files (as int8, one scale per row) into one page; `games-src/parking-lot/src/core.js` is `ParkingWorld.cs` + `ParkingAgent.cs` in JavaScript, and `node games-src/parking-lot/test.js public/games/parking-lot/index.html` drives each baked brain through 300 of the fullest lots to check the copy (Careful parks ~96%, as in training)
 - **Maze**: a trained agent that finds its way out of a new maze every time with no breadcrumbs (16 rays, a compass, its own memory of where it has been, and a frontier compass to the nearest opening it remembers but hasn't tried), after the 2019 `unity_00_10_ml-agents_maze_solver`. You can move walls and the gem, and Teacher shows the hidden distance it was paid against in training. `games-src/maze/build.py` bakes the trained `.onnx` (maze-03, as float16) into one page; `games-src/maze/src/core.js` is `MazeWorld.cs` + `MazeAgent.cs` in JavaScript (the same as `sim/maze/maze_core.js` in `unity_ml-agents_exhibits`, plus the brain), and `node games-src/maze/test.js public/games/maze/index.html` runs the baked brain through 100 mazes of each size to check the copy (maze-03: 500 of 500)
+- **Lightbulb**: two trained agents in two rooms invent a language with one light bulb. The Speaker sees a secret (a red cube, a green ball or a blue cylinder) and blinks the bulb three times; the Listener, with all three on shuffled pedestals, walks to the one it thinks it means. They settled on dark for red, one blink in the middle for blue, and on all three times for green. A panel works out their whole language from the brains, Brain steps back to two earlier stages of the same training run (61% and 96% right, against 99.9% at the end), and You speak hands the visitor the bulb. `games-src/lightbulb/build.py` bakes the three pairs of `.onnx` files (as float16) from `results/lightbulb-01` into one page; `games-src/lightbulb/src/core.js` is `LightbulbArea.cs` and both agents in JavaScript, and `node games-src/lightbulb/test.js public/games/lightbulb/index.html` works out each pair's language and plays 3000 rounds with each to check the copy
 
 Gallery 03 (Web Projects) is being installed.
 
@@ -78,7 +78,16 @@ Everything is in `lib/museum.ts`:
 4. **Playable works:** add `play: { src, title, needs }` and put the game in `public/games/<id>/`. Its panel gets a ▶ Play button that opens the screening room. A game can post `"museum:close"` to its parent window to close it on Escape.
 5. **Catalogue works** (like WePlay) add `catalogueList` to list a whole body of work in a wider panel.
 6. **Archive it:** put a work's id in a gallery's `archive` array to keep it in that gallery's archive (`/galleries/<slug>/archive`). The archive lists the gallery's works on view first, then these. Mark a work in progress `wrapped: true` and it shows as a brown-paper parcel with no picture.
-7. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 330 canvas; its archive takes the top 40).
+7. **Add a gallery** to `HUNG` (the hand hanging; `GALLERIES` is what's on the walls today), with a `plan` rectangle for the map (600 × 330 canvas; its archive takes the top 40).
+8. **Rotate it:** give a gallery `rotation: { from: "YYYY-MM-DD" }` and its works a `created` date, and it rehangs itself daily (see below).
+
+### The daily rotation
+
+The AI Playground has more works than slots, so it rotates. Its works and archive are pooled and put in the order they were made (each work's `created`). On the `from` day the walls show the oldest eight, clockwise from the left wall's near frame; each day after, the oldest on view goes into the archive and the next newer one comes out, wrapping round to the oldest after the newest. With nine works it comes round every nine days. Works in progress (`wrapped`) stay in the archive. `rotate()` in `lib/museum.ts` does it.
+
+The site is static, so the day is fixed when it's built: `next.config.mjs` sets `MUSEUM_DAY` to the date in New York (or to `MUSEUM_DAY` from the environment, to build another day), and the server and the browser both hang by it. To move on each day, `.github/workflows/daily-rotation.yml` asks Vercel to rebuild just after midnight. It needs a deploy hook: in Vercel, the project's **Settings → Git → Deploy Hooks**, make one for `main`; in GitHub, the repo's **Settings → Secrets and variables → Actions**, add it as `VERCEL_DEPLOY_HOOK`. The Actions tab can run it by hand too. GitHub pauses scheduled workflows in a repo with no activity for 60 days, so if it stops, push something or re-enable it there.
+
+To stop rotating, delete the gallery's `rotation` line: it goes back to its `works` and `archive` as written.
 
 A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work, and `/galleries/ai-playground/archive#doom-clone` opens that work's framed preview in the archive (an archived work is pulled from the rack). The first gallery is also the home page.
 
@@ -92,10 +101,12 @@ This runs `next build` and then the Playwright tests in `tests/`. It always ends
 
 - `SKIP_BUILD=1 npm test` reuses an existing build.
 - `BASE_URL=https://<preview>.vercel.app npm test` tests a Vercel preview deploy instead.
+- The build is pinned to the AI Playground rotation's first day (`MUSEUM_DAY=2026-12-07`), so the tests always see the same walls. A deployed site hangs that day's rotation, so a few room tests can fail against `BASE_URL` on other days.
 
 ## Deploying
 
 Every push to `main` deploys to production on Vercel, and other branches get preview links.
+A scheduled GitHub Action rebuilds `main` daily for the rotation (see "The daily rotation").
 
 ## License
 

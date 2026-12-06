@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ViewToggle from "./ViewToggle";
 import WorkDetails, { Plate } from "./WorkDetails";
 import { GALLERIES, archiveHref, archivedIn, galleryHref, worksIn, type Gallery } from "@/lib/museum";
 
@@ -15,6 +16,7 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
         <Link href="/" className="wordmark">
           Keith B. Smith
         </Link>
+        <ViewToggle to="room" />
       </header>
       <h1>{g.name}</h1>
       <p className="sub">

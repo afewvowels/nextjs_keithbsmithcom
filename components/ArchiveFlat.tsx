@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ViewToggle from "./ViewToggle";
 import WorkDetails, { Picture } from "./WorkDetails";
 import { GALLERIES, archiveHref, archiveItems, galleryHref, type ArchiveItem, type Gallery } from "@/lib/museum";
 
@@ -43,6 +44,7 @@ export default function ArchiveFlat({ gallery: g }: { gallery: Gallery }) {
         <Link href="/" className="wordmark">
           Keith B. Smith
         </Link>
+        <ViewToggle to="room" />
       </header>
       <h1>{g.name}: the Archive</h1>
       <p className="sub">

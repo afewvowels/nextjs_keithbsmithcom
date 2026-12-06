@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lightbulb</title>
+<style>
+  /* Lightbulb: two trained agents in two rooms invent a language with one light bulb. Museum chrome over a cutaway. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a;
+    --red: #d8423f; --green: #3fae55; --blue: #3a66d8; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#room { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: manipulation; }
+  canvas#room.speaking { cursor: pointer; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+
+  #lang { right: 14px; top: 58px; padding: 9px 11px 10px; border-radius: 10px; background: rgba(253, 252, 249, 0.94);
+    border: 1px solid var(--ink); width: 196px; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--soft); }
+  #lang h3 { margin: 0 0 5px; font-size: 12px; font-weight: 700; color: var(--ink); letter-spacing: 0.01em; }
+  #lang h3 + .cap { margin-top: -3px; }
+  #lang .cap { font-size: 11px; line-height: 1.3; margin: 0 0 6px; }
+  #lang .sec + .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(42, 40, 37, 0.18); }
+  .say { display: flex; align-items: center; gap: 7px; height: 22px; }
+  .say svg { flex: none; }
+  .say .nm { flex: 1; }
+  .dots { display: flex; gap: 4px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--ink); box-sizing: border-box; background: #3a3a40; position: relative; overflow: hidden; }
+  .dot i { position: absolute; inset: 0; background: #ffd75e; border-radius: 50%; }
+  .hear { display: flex; align-items: center; gap: 7px; height: 17px; padding: 0 3px; margin: 0 -3px; border-radius: 4px; }
+  .hear.now { background: rgba(224, 178, 58, 0.28); }
+  .hear .dots { gap: 3px; }
+  .hear .dot { width: 10px; height: 10px; }
+  .hear .stack { flex: 1; height: 9px; display: flex; border-radius: 2px; overflow: hidden; background: rgba(42, 40, 37, 0.1); }
+  .hear .stack i { display: block; height: 100%; }
+  .hear .used { width: 9px; font-size: 10px; color: var(--ink); text-align: center; }
+  #paper { margin-top: 8px; font-size: 11px; line-height: 1.3; }
+
+  #speak { left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.94); border: 1px solid var(--ink); white-space: nowrap; }
+  #speak span { color: var(--soft); font-size: 13px; margin: 0 4px 0 6px; }
+  #speak button { font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 36px; padding: 0 12px; border-radius: 999px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  #speak button.lamp[aria-pressed="true"] { background: #ffe9a3; border-color: var(--ink); }
+  #speak button.lamp .dot { width: 14px; height: 14px; }
+  #speak button#send { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  #speak button:disabled { opacity: 0.4; cursor: default; }
+  #speak button:focus-visible, .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover, #speak button:hover:not(:disabled) { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  #speak button#send:hover:not(:disabled) { background: #000; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  @media (max-width: 900px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    #lang { top: auto; left: 8px; right: 8px; width: auto; padding: 7px 10px 8px; }
+    #lang .cap { display: none; }
+    #lang .sec + .sec { margin-top: 6px; padding-top: 6px; }
+    #speakLabel { display: none; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="room" tabindex="0" aria-label="A cutaway of two rooms side by side, split by a wall with a light bulb on top. In the left room a pink cube, the Speaker, stands by a pedestal holding the secret item. In the right room a blue cube, the Listener, faces three pedestals holding a red cube, a green ball and a blue cylinder in a shuffled order. The Speaker blinks the bulb three times; the Listener walks to the pedestal it thinks holds the secret."></canvas>
+<div class="ui top">
+  <div class="plaque"><b>Lightbulb</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score"></div>
+</div>
+
+<section class="ui" id="lang" aria-label="Their language, worked out from the brains">
+  <div class="sec">
+    <h3>The Speaker says</h3>
+    <p class="cap">How likely the bulb is on, blink by blink, for each secret.</p>
+    <div id="says"></div>
+  </div>
+  <div class="sec">
+    <h3>The Listener hears</h3>
+    <p class="cap">What it takes each of the 8 blink patterns to mean, from no blinks to three. &bull; marks the ones the Speaker uses.</p>
+    <div id="hears"></div>
+    <div id="paper"></div>
+  </div>
+</section>
+
+<div class="ui" id="speak" hidden role="group" aria-label="Your blinks">
+  <span id="speakLabel">Your blinks</span>
+  <button class="lamp" id="lamp0" aria-pressed="false"><span class="dot"><i hidden></i></span>1</button>
+  <button class="lamp" id="lamp1" aria-pressed="false"><span class="dot"><i hidden></i></span>2</button>
+  <button class="lamp" id="lamp2" aria-pressed="false"><span class="dot"><i hidden></i></span>3</button>
+  <button id="send">Send</button>
+</div>
+
+<p class="ui hint" id="hint">Nobody told them what a blink means. The Speaker sees the secret; the Listener sees only the bulb and its three pedestals. Press You speak to try their language yourself.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="brain">Brain: Fluent</button>
+  <button id="secret">Secret: Random</button>
+  <button id="you" aria-pressed="false">You speak</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="langbtn" aria-pressed="true">Their language</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const STAGES = [
+  { name: "Fluent", data: "%%FLUENT%%",
+    about: "Fluent: the finished pair" },
+  { name: "Learning", data: "%%LEARNING%%",
+    about: "Learning: the same pair halfway through training" },
+  { name: "Mumbling", data: "%%MUMBLING%%",
+    about: "Mumbling: a third of the way through, before blue had a word" },
+];
+for (const s of STAGES) {
+  const bin = atob(s.data), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  s.pair = makePair(f16ToF32(new Uint16Array(u.buffer)));
+  s.lang = language(s.pair);
+}
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rand = mulberry32((Math.random() * 4294967296) >>> 0);
+const COLORS = ["#d8423f", "#3fae55", "#3a66d8"];
+const SPEEDS = [1, 2, 4, 0.5];
+const SECRETS = ["Random", "Red cube", "Green ball", "Blue cylinder"];
+
+/* ---------------- State ---------------- */
+let stageIdx = 0, speedIdx = 0, secretIdx = 0, youSpeak = false, showLang = true;
+let secret = 0, order = [0, 1, 2], bits = [-1, -1, -1], mine = [0, 0, 0], pick = -1, belief = -1, hit = false;
+let phase = "show", phaseT = 0, tick = 0, bulbOn = false;
+let rounds = 0, rights = 0;
+let listener = { x: 260, z: 0.14 }, listenerTo = { x: 260, z: 0.14 };
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+const stage = () => STAGES[stageIdx];
+const article = (k) => "the " + ITEM_NAMES[k];
+const PED_X = [130, 260, 390];
+const HOME = { x: 260, z: 0.14 };
+
+const DUR = { show: 0.8, tick: 0.62, think: 0.55, walk: 0.8, result: 1.5 };
+
+function newRound() {
+  secret = secretIdx ? secretIdx - 1 : Math.floor(rand() * ITEMS);
+  order = PERMS[Math.floor(rand() * PERMS.length)].slice();
+  bits = [-1, -1, -1]; pick = -1; belief = -1; tick = 0; bulbOn = false;
+  listenerTo = { ...HOME };
+  phase = youSpeak ? "compose" : "show"; phaseT = 0;
+  if (youSpeak) {
+    setStatus(`You're the Speaker. The secret is ${article(secret)}: set your three blinks, then Send`);
+  } else {
+    setStatus(`The Speaker sees ${article(secret)}`);
+  }
+  updateSpeak();
+  renderLang();
+}
+
+function score() {
+  const pct = rounds ? Math.round(100 * rights / rounds) : 0;
+  $("score").textContent = rounds ? `round ${rounds} · ${rights} right (${pct}%)` : "round 0";
+}
+
+/* ---------------- The round (as LightbulbArea.cs, at watching speed) ---------------- */
+function step(dt) {
+  phaseT += dt;
+  if (phase === "compose") return;
+  if (phase === "show") {
+    if (phaseT >= DUR.show) { phase = "tick"; phaseT = 0; startTick(); }
+  } else if (phase === "tick") {
+    bulbOn = bits[tick] === 1 && phaseT < DUR.tick * 0.78;
+    if (phaseT >= DUR.tick) {
+      tick++; phaseT = 0;
+      if (tick >= TICKS) { phase = "think"; bulbOn = false; setStatus("The Listener reads the blinks…"); renderLang(); }
+      else startTick();
+    }
+  } else if (phase === "think") {
+    if (phaseT >= DUR.think) {
+      const p = stage().pair.listener.probs(listenerObs(order, bits));
+      pick = sample(p, rand);
+      belief = order[pick];
+      hit = belief === secret;
+      listenerTo = { x: PED_X[pick], z: 0.34 };
+      phase = "walk"; phaseT = 0;
+      setStatus(`It walks to pedestal ${pick + 1}: ${article(belief)}`);
+    }
+  } else if (phase === "walk") {
+    if (phaseT >= DUR.walk) {
+      rounds++; if (hit) rights++;
+      score();
+      phase = "result"; phaseT = 0;
+      const said = bits.map((b) => (b ? "on" : "off")).join(", ");
+      setStatus(hit ? `Right! ${cap(article(secret))} (${said})` : `Wrong: the secret was ${article(secret)} (${said})`);
+    }
+  } else if (phase === "result") {
+    if (phaseT >= DUR.result) newRound();
+  }
+}
+/** The Listener walks to its pick, and home again for the next round. */
+function walk(dt) {
+  const to = phase === "walk" || phase === "result" ? listenerTo : HOME;
+  const f = reduceMotion ? 1 : 1 - Math.exp(-5.5 * dt);
+  listener = { x: listener.x + (to.x - listener.x) * f, z: listener.z + (to.z - listener.z) * f };
+}
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+function startTick() {
+  bits[tick] = youSpeak ? mine[tick] : sample(stage().pair.speaker.probs(speakerObs(secret, tick)), rand);
+  setStatus(`Blink ${tick + 1} of 3: ${bits[tick] ? "on" : "off"}`);
+  renderLang();
+}
+
+/* ---------------- Your turn as the Speaker ---------------- */
+function updateSpeak() {
+  $("speak").hidden = !youSpeak;
+  $("room").className = youSpeak ? "speaking" : "";
+  const busy = phase !== "compose";
+  for (let t = 0; t < TICKS; t++) {
+    const b = $("lamp" + t);
+    b.setAttribute("aria-pressed", String(mine[t] === 1));
+    b.querySelector("i").hidden = mine[t] !== 1;
+    b.setAttribute("aria-label", `Blink ${t + 1}: ${mine[t] ? "on" : "off"}`);
+    b.disabled = busy;
+  }
+  $("send").disabled = busy;
+  layout();
+}
+function toggleMine(t) {
+  if (!youSpeak || phase !== "compose") return;
+  mine[t] = 1 - mine[t];
+  updateSpeak(); renderLang();
+}
+function send() {
+  if (!youSpeak || phase !== "compose") return;
+  phase = "show"; phaseT = DUR.show; // straight into the blinks
+  updateSpeak();
+}
+
+/* ---------------- The language panel ---------------- */
+const icon = (k, s = 16) => {
+  const c = COLORS[k], st = `stroke="#2a2825" stroke-width="1.1"`;
+  if (k === 0) return `<svg width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="11" fill="${c}" ${st}/></svg>`;
+  if (k === 1) return `<svg width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="6" fill="${c}" ${st}/></svg>`;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 V12.5 A5 2 0 0 0 13 12.5 V4.5" fill="${c}" ${st}/><ellipse cx="8" cy="4.5" rx="5" ry="2" fill="#7f9cf0" ${st}/></svg>`;
+};
+const dot = (on) => `<span class="dot"><i style="opacity:${on.toFixed(2)}"></i></span>`;
+function patternOf(k) { // the Speaker's most likely pattern for item k
+  const s = stage().lang.says[k];
+  return s.reduce((a, p, t) => a | ((p >= 0.5 ? 1 : 0) << t), 0);
+}
+function renderLang() {
+  const L = stage().lang;
+  $("says").innerHTML = L.says.map((row, k) =>
+    `<div class="say" title="${cap(ITEM_NAMES[k])}">${icon(k)}<span class="nm">${cap(ITEM_NAMES[k])}</span><span class="dots">${row.map(dot).join("")}</span></div>`).join("");
+  const used = new Set([0, 1, 2].map(patternOf));
+  const cur = youSpeak && phase === "compose" ? mine : bits;
+  const curPat = cur.every((b) => b >= 0) ? cur.reduce((a, b, t) => a | (b << t), 0) : -1;
+  const rows = [];
+  for (const pat of [0, 1, 2, 4, 3, 5, 6, 7]) { // grouped by how many blinks
+    const d = L.hears[pat];
+    const label = [0, 1, 2].map((t) => ((pat >> t) & 1 ? "on" : "off")).join(" ");
+    const reads = d.map((v, k) => `${Math.round(v * 100)}% ${ITEM_NAMES[k]}`).join(", ");
+    rows.push(`<div class="hear${pat === curPat ? " now" : ""}" title="${label}: ${reads}">` +
+      `<span class="dots">${[0, 1, 2].map((t) => dot((pat >> t) & 1)).join("")}</span>` +
+      `<span class="stack">${d.map((v, k) => `<i style="width:${(v * 100).toFixed(1)}%;background:${COLORS[k]}"></i>`).join("")}</span>` +
+      `<span class="used">${used.has(pat) ? "&bull;" : ""}</span></div>`);
+  }
+  $("hears").innerHTML = rows.join("");
+  $("paper").textContent = `Played this way, the pair gets ${(L.hit * 100).toFixed(1)}% of rounds right. Guessing gets 33%.`;
+}
+
+/* ---------------- Drawing ---------------- */
+const canvas = $("room"), ctx = canvas.getContext("2d");
+let dpr = 1, VW = 0, VH = 0, k = 1, ox = 0, oy = 0;
+const SW = 1000, SH = 560;              // scene units
+const FY = 520, DZ = 150, H = 300;      // front floor line, how far up the back floor sits, wall height
+const sc = (z) => 1 - 0.27 * z;
+/** Scene (x across, y up, z into the room 0..1) to screen pixels */
+function P(x, y, z) {
+  const s = sc(z);
+  return [ox + (SW / 2 + x * s) * k, oy + (FY - z * DZ - y * s) * k];
+}
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  VW = innerWidth; VH = innerHeight;
+  canvas.width = Math.round(VW * dpr); canvas.height = Math.round(VH * dpr);
+  const bar = $("bar").getBoundingClientRect();
+  const speak = $("speak");
+  let bottomEdge = bar.top;
+  if (!speak.hidden) {
+    speak.style.bottom = `${Math.round(VH - bar.top + 8)}px`;
+    bottomEdge = speak.getBoundingClientRect().top;
+  }
+  const lang = $("lang");
+  if (VW <= 720) {
+    lang.style.bottom = `${Math.round(VH - bottomEdge + 8)}px`;
+    if (showLang) bottomEdge = lang.getBoundingClientRect().top;
+  } else lang.style.bottom = "";
+  const hint = $("hint");
+  hint.style.bottom = `${Math.round(VH - bottomEdge + 8)}px`;
+  const top = VW <= 720 ? $("score").getBoundingClientRect().bottom + 6 : 58;
+  const bottom = VH - bottomEdge + 10 + (hint.style.opacity === "0" ? 0 : 34);
+  const side = VW > 720 && showLang ? 230 : 10;
+  const availW = VW - side - 10, availH = VH - top - bottom;
+  k = Math.max(0.2, Math.min(availW / SW, availH / (SH - 90)));
+  ox = 10 + (availW - SW * k) / 2; oy = top + (availH - (SH - 90) * k) / 2 - 90 * k;
+}
+addEventListener("resize", layout);
+
+function poly(pts, fill, stroke = "#2a2825", lw = 1.2) {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw * k; ctx.lineJoin = "round"; ctx.stroke(); }
+}
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+/** A box sitting on the floor: centre x, depth z (its front face), width w, height h, depth d (in z units) */
+function box(x, z, w, h, d, col) {
+  const a = P(x - w / 2, 0, z), b = P(x + w / 2, 0, z), c = P(x + w / 2, h, z), e = P(x - w / 2, h, z);
+  const c2 = P(x + w / 2, h, z + d), e2 = P(x - w / 2, h, z + d);
+  // a side face when it is off to one side of the viewer
+  if (x - w / 2 > 0) poly([a, e, e2, P(x - w / 2, 0, z + d)], shade(col, -0.25));
+  if (x + w / 2 < 0) poly([b, c, c2, P(x + w / 2, 0, z + d)], shade(col, -0.25));
+  poly([e, c, c2, e2], shade(col, 0.18));
+  poly([a, b, c, e], col);
+}
+
+function drawItem(kind, x, y, z, size, alpha = 1) {
+  const [cx, cy] = P(x, y, z), s = size * sc(z) * k;
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k; ctx.lineJoin = "round";
+  if (kind === 0) {
+    const h = s * 0.95, d = s * 0.32;
+    poly([[cx - h / 2, cy], [cx + h / 2, cy], [cx + h / 2, cy - h], [cx - h / 2, cy - h]], COLORS[0]);
+    poly([[cx - h / 2, cy - h], [cx + h / 2, cy - h], [cx + h / 2 - d * 0.2, cy - h - d], [cx - h / 2 - d * 0.2, cy - h - d]], shade(COLORS[0], 0.3));
+  } else if (kind === 1) {
+    const r = s * 0.55;
+    const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 1.35, r * 0.1, cx, cy - r, r);
+    g.addColorStop(0, shade(COLORS[1], 0.55)); g.addColorStop(1, COLORS[1]);
+    ctx.beginPath(); ctx.arc(cx, cy - r, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill(); ctx.stroke();
+  } else {
+    const w = s * 0.9, h = s * 0.95, ry = s * 0.17;
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, cy - h); ctx.lineTo(cx - w / 2, cy);
+    ctx.ellipse(cx, cy, w / 2, ry, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + w / 2, cy - h); ctx.closePath();
+    ctx.fillStyle = COLORS[2]; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy - h, w / 2, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(COLORS[2], 0.35); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function pedestal(x, z, padColor) {
+  const [px, py] = P(x, 0, z + 0.03);
+  ctx.beginPath(); ctx.ellipse(px, py, 52 * sc(z) * k, 13 * sc(z) * k, 0, 0, Math.PI * 2);
+  ctx.fillStyle = padColor; ctx.fill(); ctx.strokeStyle = "rgba(42,40,37,.5)"; ctx.lineWidth = 1 * k; ctx.stroke();
+  box(x, z, 46, 78, 0.07, "#f3f1ec");
+}
+
+function bot(x, z, col, look, hop) {
+  const y = hop || 0, w = 64;
+  const a = P(x - w / 2, y, z), b = P(x + w / 2, y, z), c = P(x + w / 2, y + w, z), e = P(x - w / 2, y + w, z);
+  const c2 = P(x + w / 2, y + w, z + 0.12), e2 = P(x - w / 2, y + w, z + 0.12);
+  // shadow
+  const [sx, sy] = P(x, 0, z + 0.06);
+  ctx.beginPath(); ctx.ellipse(sx, sy, 40 * sc(z) * k * (1 - y / 200), 9 * sc(z) * k, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,.16)"; ctx.fill();
+  if (x - w / 2 > 0) poly([a, e, e2, P(x - w / 2, y, z + 0.12)], shade(col, -0.25));
+  if (x + w / 2 < 0) poly([b, c, c2, P(x + w / 2, y, z + 0.12)], shade(col, -0.25));
+  poly([e, c, c2, e2], shade(col, 0.22));
+  poly([a, b, c, e], col);
+  // eyes, glancing toward `look` (-1 .. 1)
+  for (const side of [-1, 1]) {
+    const [ex, ey] = P(x + side * 12 + look * 8, y + 40, z);
+    ctx.fillStyle = "#16161a";
+    ctx.fillRect(ex - 4 * sc(z) * k, ey - 7 * sc(z) * k, 8 * sc(z) * k, 13 * sc(z) * k);
+  }
+}
+
+function bubble(x, y, z, draw) {
+  const [cx, cy] = P(x, y, z), r = 26 * k;
+  ctx.save();
+  ctx.fillStyle = "rgba(253,252,249,.96)"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  for (const [dx, dy, rr] of [[-r * 0.6, r * 1.05, 5], [-r * 0.85, r * 1.5, 3]]) {
+    ctx.beginPath(); ctx.arc(cx + dx, cy + dy, rr * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  draw(cx, cy);
+  ctx.restore();
+}
+
+let time = 0;
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, VW, VH);
+  const L = -470, R = 470, glow = bulbOn ? 1 : 0;
+
+  // walls and floors: the speaker's room warm, the listener's cool
+  const warm = "#efe5d3", cool = "#dde6ee", floorW = "#d9cbb0", floorC = "#c3d0dc";
+  poly([P(L, 0, 1), P(0, 0, 1), P(0, H, 1), P(L, H, 1)], warm);
+  poly([P(0, 0, 1), P(R, 0, 1), P(R, H, 1), P(0, H, 1)], cool);
+  poly([P(L, 0, 0), P(L, 0, 1), P(L, H, 1), P(L, H, 0)], shade(warm, -0.1));
+  poly([P(R, 0, 0), P(R, 0, 1), P(R, H, 1), P(R, H, 0)], shade(cool, -0.1));
+  poly([P(L, 0, 0), P(0, 0, 0), P(0, 0, 1), P(L, 0, 1)], floorW);
+  poly([P(0, 0, 0), P(R, 0, 0), P(R, 0, 1), P(0, 0, 1)], floorC);
+  ctx.strokeStyle = "rgba(42,40,37,.12)"; ctx.lineWidth = 1 * k;
+  for (let i = 1; i < 6; i++) { // floorboards running back
+    for (const [x0, x1] of [[L, 0], [0, R]]) {
+      const x = x0 + (x1 - x0) * i / 6, a = P(x, 0, 0), b = P(x, 0, 1);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+  }
+
+  // the lamp board on the back wall: this round's blinks
+  const [bx, by] = P(0, 262, 1), bw = 140 * sc(1) * k, bh = 44 * sc(1) * k;
+  ctx.fillStyle = "#fdfcf9"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k;
+  ctx.beginPath(); ctx.roundRect(bx - bw / 2, by - bh / 2, bw, bh, 6 * k); ctx.fill(); ctx.stroke();
+  const shown = youSpeak && phase === "compose" ? mine : bits;
+  for (let t = 0; t < TICKS; t++) {
+    const lx = bx + (t - 1) * 40 * sc(1) * k, r = 12 * sc(1) * k;
+    const on = shown[t] === 1, pending = shown[t] < 0, nowT = phase === "tick" && t === tick;
+    ctx.beginPath(); ctx.arc(lx, by, r, 0, Math.PI * 2);
+    ctx.fillStyle = on ? "#ffd75e" : pending ? "#c9c6bd" : "#3a3a40"; ctx.fill();
+    ctx.lineWidth = (nowT ? 2.4 : 1.1) * k; ctx.stroke();
+    if (youSpeak && phase === "compose") { ctx.setLineDash([3 * k, 3 * k]); ctx.beginPath(); ctx.arc(lx, by, r + 4 * k, 0, Math.PI * 2); ctx.lineWidth = 1 * k; ctx.stroke(); ctx.setLineDash([]); }
+  }
+
+  // the dividing wall, seen end on, with the bulb on top
+  const T = 14, WH = 190;
+  poly([P(-T, WH, 0.04), P(T, WH, 0.04), P(T, WH, 1), P(-T, WH, 1)], "#cfd2d9", "#2a2825", 1);
+  poly([P(-T, 0, 0.04), P(T, 0, 0.04), P(T, WH, 0.04), P(-T, WH, 0.04)], "#9aa0ae");
+
+  // Speaker's room
+  const secretPad = phase === "result" ? (hit ? "#bfe6c6" : "#f2c4c0") : "#e6dccb";
+  pedestal(-290, 0.5, secretPad);
+  const bob = reduceMotion ? 0 : Math.sin(time * 2.2) * 2;
+  drawItem(secret, -290, 78 + 6 + bob, 0.5, 46);
+  const hop = !reduceMotion && bulbOn && !youSpeak ? Math.abs(Math.sin(time * 11)) * 10 : 0;
+  bot(-150, 0.22, youSpeak ? "#d9d2c8" : "#f29fc4", 0.9, hop);
+  if (youSpeak) {
+    const [yx, yy] = P(-150, 92, 0.22);
+    ctx.fillStyle = "#2a2825"; ctx.font = `${Math.round(13 * k)}px Helvetica, Arial, sans-serif`; ctx.textAlign = "center";
+    ctx.fillText("(you)", yx, yy);
+  }
+
+  // Listener's room
+  for (let p = 0; p < ITEMS; p++) {
+    let pad = "#d3dde6";
+    if (phase === "result" && p === pick) pad = hit ? "#79d08a" : "#ef8a84";
+    pedestal(PED_X[p], 0.62, pad);
+    drawItem(order[p], PED_X[p], 84 + (reduceMotion ? 0 : Math.sin(time * 2.2 + p) * 2), 0.62, 40);
+    const [nx, ny] = P(PED_X[p], 0, 0.62);
+    ctx.fillStyle = "rgba(42,40,37,.6)"; ctx.font = `bold ${Math.round(13 * k)}px Helvetica, Arial, sans-serif`;
+    ctx.textAlign = "center"; ctx.fillText(String(p + 1), nx + 40 * k, ny + 14 * k);
+  }
+  const lookL = phase === "tick" || phase === "think" ? -0.9 : phase === "walk" || phase === "result" ? 0 : -0.3;
+  bot(listener.x, listener.z, "#8cbef7", lookL, 0);
+  if (phase === "think") bubble(listener.x + 46, 118, listener.z, (cx, cy) => {
+    ctx.fillStyle = "#2a2825"; ctx.font = `bold ${Math.round(22 * k)}px Helvetica, Arial, sans-serif`; ctx.textAlign = "center";
+    ctx.fillText("?", cx, cy + 8 * k);
+  });
+  if ((phase === "walk" || phase === "result") && belief >= 0)
+    bubble(listener.x + 46, 118, listener.z, (cx, cy) => drawIcon(belief, cx, cy + 9 * k, 26 * k));
+
+  // the bulb
+  const [gx, gy] = P(0, WH + 26, 0.04), gr = 19 * k;
+  if (glow) {
+    const lg = ctx.createRadialGradient(gx, gy, gr * 0.5, gx, gy, 380 * k);
+    lg.addColorStop(0, "rgba(255,226,120,.55)"); lg.addColorStop(0.35, "rgba(255,226,120,.16)"); lg.addColorStop(1, "rgba(255,226,120,0)");
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, VW, VH);
+  } else {
+    ctx.fillStyle = "rgba(20,22,30,.10)"; ctx.fillRect(0, 0, VW, VH);
+  }
+  const [sx0, sy0] = P(0, WH, 0.04);
+  ctx.fillStyle = "#9b8f78"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k;
+  ctx.beginPath(); ctx.rect(sx0 - 9 * k, sy0 - 10 * k, 18 * k, 10 * k); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+  if (glow) {
+    const bg = ctx.createRadialGradient(gx - 5 * k, gy - 6 * k, 2 * k, gx, gy, gr);
+    bg.addColorStop(0, "#fffbe8"); bg.addColorStop(1, "#ffd75e");
+    ctx.fillStyle = bg;
+  } else ctx.fillStyle = "rgba(205,212,222,.85)";
+  ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(gx - 5 * k, gy + 5 * k); ctx.lineTo(gx - 2 * k, gy - 4 * k); ctx.lineTo(gx + 2 * k, gy + 2 * k); ctx.lineTo(gx + 5 * k, gy - 5 * k);
+  ctx.strokeStyle = glow ? "#c07a10" : "rgba(42,40,37,.5)"; ctx.lineWidth = 1.1 * k; ctx.stroke();
+}
+
+function drawIcon(kind, cx, cy, s) {
+  ctx.save(); ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.1 * k;
+  if (kind === 0) { ctx.fillStyle = COLORS[0]; ctx.fillRect(cx - s / 2, cy - s, s, s); ctx.strokeRect(cx - s / 2, cy - s, s, s); }
+  else if (kind === 1) { ctx.beginPath(); ctx.arc(cx, cy - s / 2, s / 2, 0, Math.PI * 2); ctx.fillStyle = COLORS[1]; ctx.fill(); ctx.stroke(); }
+  else {
+    const w = s * 0.8, ry = s * 0.16;
+    ctx.beginPath(); ctx.moveTo(cx - w / 2, cy - s); ctx.lineTo(cx - w / 2, cy - ry); ctx.ellipse(cx, cy - ry, w / 2, ry, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + w / 2, cy - s); ctx.closePath(); ctx.fillStyle = COLORS[2]; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy - s, w / 2, ry, 0, 0, Math.PI * 2); ctx.fillStyle = shade(COLORS[2], 0.35); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* ---------------- Controls ---------------- */
+function resetScore() { rounds = 0; rights = 0; score(); }
+$("brain").addEventListener("click", () => {
+  stageIdx = (stageIdx + 1) % STAGES.length;
+  $("brain").textContent = `Brain: ${stage().name}`;
+  resetScore(); newRound();
+  setStatus(`${stage().about}: ${(stage().lang.hit * 100).toFixed(0)}% right on paper`);
+});
+$("secret").addEventListener("click", () => {
+  secretIdx = (secretIdx + 1) % SECRETS.length;
+  $("secret").textContent = `Secret: ${SECRETS[secretIdx]}`;
+  if (phase === "show" || phase === "compose") newRound();
+});
+$("you").addEventListener("click", (e) => {
+  youSpeak = !youSpeak;
+  e.currentTarget.setAttribute("aria-pressed", String(youSpeak));
+  $("hint").style.opacity = "0";
+  resetScore(); newRound();
+});
+$("speed").addEventListener("click", (e) => {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`;
+});
+$("langbtn").addEventListener("click", (e) => {
+  showLang = !showLang;
+  e.currentTarget.setAttribute("aria-pressed", String(showLang));
+  $("lang").hidden = !showLang;
+  layout();
+});
+for (let t = 0; t < TICKS; t++) $("lamp" + t).addEventListener("click", () => toggleMine(t));
+$("send").addEventListener("click", send);
+canvas.addEventListener("click", (e) => {
+  if (!youSpeak || phase !== "compose") return;
+  const [bx, by] = P(0, 262, 1);
+  for (let t = 0; t < TICKS; t++) {
+    const lx = bx + (t - 1) * 40 * sc(1) * k;
+    if (Math.hypot(e.clientX - lx, e.clientY - by) < 18 * k) { toggleMine(t); return; }
+  }
+});
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+    return;
+  }
+  if (!youSpeak) return;
+  if (e.key === "1" || e.key === "2" || e.key === "3") toggleMine(+e.key - 1);
+  else if (e.code === "Space" || e.code === "Enter") {
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+    e.preventDefault(); send();
+  }
+});
+
+/* ---------------- Go ---------------- */
+let last = performance.now();
+function frameLoop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  time += dt;
+  step(dt * SPEEDS[speedIdx]);
+  walk(dt * SPEEDS[speedIdx]);
+  draw();
+  requestAnimationFrame(frameLoop);
+}
+if (innerWidth <= 720) { showLang = false; $("lang").hidden = true; $("langbtn").setAttribute("aria-pressed", "false"); }
+score();
+newRound();
+layout();
+requestAnimationFrame(frameLoop);
+setTimeout(() => { $("hint").style.opacity = "0"; layout(); }, 14000);
+</script>
+</body>
+</html>

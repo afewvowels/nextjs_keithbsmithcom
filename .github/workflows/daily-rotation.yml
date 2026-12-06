@@ -1,0 +1,26 @@
+# Rebuilds the site on Vercel just after midnight in New York, so rotating galleries
+# (lib/museum.ts, `rotate`) hang the new day's works. It calls a Vercel deploy hook:
+#   Vercel → the project → Settings → Git → Deploy Hooks: create one for the main branch,
+#   then GitHub → the repo → Settings → Secrets and variables → Actions → New repository secret
+#   named VERCEL_DEPLOY_HOOK, with the hook's URL as the value.
+# "Run workflow" on the Actions tab rebuilds by hand.
+name: Daily gallery rotation
+
+on:
+  schedule:
+    - cron: "7 5 * * *" # 05:07 UTC: 00:07 in New York in winter, 01:07 in summer
+  workflow_dispatch:
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Vercel to rebuild main
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No VERCEL_DEPLOY_HOOK secret yet: see the top of this file." >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error -X POST "$HOOK"

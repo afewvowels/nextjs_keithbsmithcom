@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { GALLERIES, WORKS, rotate } from "../lib/museum";
 
 /** Collects console errors and uncaught exceptions so a test can assert there were none. */
 function watchForErrors(page: Page) {
@@ -9,6 +10,14 @@ function watchForErrors(page: Page) {
   page.on("pageerror", (err) => errors.push(err.message));
   return errors;
 }
+
+/* Vercel Analytics loads its script from /_vercel/insights/, which only exists on Vercel. Served
+   locally it would 404 and log a console error, so the tests answer it with an empty script. */
+test.beforeEach(async ({ page }) => {
+  await page.route("**/_vercel/insights/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+  );
+});
 
 const panel = (page: Page) => page.locator("aside.panel");
 
@@ -186,7 +195,7 @@ test("the Line Follower drives in the screening room, and you can draw it some t
   expect(errors).toEqual([]);
 });
 
-test("the Maze sits on the right floor plinth and explores in the screening room", async ({ page }) => {
+test("the Maze sits on a floor plinth and explores in the screening room", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground#maze");
   await expect(panel(page).getByRole("heading", { name: "Maze", level: 2 })).toBeVisible();
@@ -375,7 +384,7 @@ test("the archive's racks list the works on view, then the archived ones", async
   await expect(panel(page)).toHaveClass(/open/);
   await expect(panel(page).locator("h3")).toHaveText(["On view in Gallery 04", "Archived works"]);
   await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(8);
-  await expect(panel(page).getByText("Nothing archived yet.", { exact: true })).toBeVisible();
+  await expect(panel(page).locator(".list").nth(1).getByRole("button", { name: /Lightbulb/ })).toBeVisible();
 
   /* picking one shows it framed and switches the panel to it */
   await panel(page).getByRole("button", { name: /Parking Lot/ }).click();
@@ -402,7 +411,7 @@ test("a work on view in the archive plays from its framed preview", async ({ pag
   await expect(page.locator(".theatre")).toHaveClass(/on/);
 });
 
-test("the Parking Lot parks on a floor plinth, and its drivers can be swapped", async ({ page }) => {
+test("the Parking Lot parks in the screening room, and its drivers can be swapped", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground#parking-lot");
   await expect(panel(page).getByRole("heading", { name: "Parking Lot", level: 2 })).toBeVisible();
@@ -442,7 +451,7 @@ test("phones get the archive as two lists, Gallery and Archived", async ({ page 
   await page.goto("/galleries/ai-playground/archive");
   await expect(page.locator(".flat-archive")).toBeVisible();
   await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
-  await expect(page.locator(".arc-item")).toHaveCount(8);
+  await expect(page.locator(".arc-item")).toHaveCount(9);
   await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
   await expect(page.locator("#biplane .plate")).toBeVisible();
 });
@@ -457,4 +466,91 @@ test("the gallery's title over the doorway opens the map", async ({ page }) => {
   await page.getByRole("button", { name: "Gallery 04, AI Playground: open the map" }).click();
   await expect(page.locator(".map")).toHaveClass(/on/);
   await expect(page.getByRole("button", { name: "Gallery 04, AI Playground, you are here" })).toBeVisible();
+});
+
+/* ---------- Lightbulb, and the AI Playground's daily rotation ---------- */
+
+test("the Lightbulb waits in the archive, and its two agents play in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#lightbulb");
+  await expect(panel(page).getByRole("heading", { name: "Lightbulb", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#room")).toBeAttached();
+  await expect(game.locator("#paper")).toContainText("99.9%");
+  await game.getByRole("button", { name: "You speak" }).click();
+  await expect(game.locator("#status")).toContainText("You're the Speaker");
+  await game.getByRole("button", { name: "Blink 2: off" }).click();
+  await game.getByRole("button", { name: "Send" }).click();
+  await expect(game.locator("#score")).toContainText("round 1", { timeout: 10_000 });
+  await game.getByRole("button", { name: "Brain: Fluent" }).click();
+  await expect(game.locator("#paper")).toContainText("95.8%");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("the AI Playground rehangs itself daily, in the order the works were made", () => {
+  const g = GALLERIES.find((x) => x.slug === "ai-playground")!;
+  const day0 = rotate(g, "2026-12-07");
+  expect(day0.works).toEqual(["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"]);
+  expect(day0.archive).toEqual(["lightbulb"]);
+  /* each day the oldest on view goes into the archive and the next newer one comes out */
+  const day1 = rotate(g, "2026-12-08");
+  expect(day1.works[0]).toBe("cube-guy");
+  expect(day1.works[7]).toBe("lightbulb");
+  expect(day1.archive).toEqual(["chameleon"]);
+  /* nine works, so it comes round again every nine days */
+  expect(rotate(g, "2026-12-16").works).toEqual(day0.works);
+  /* every work on the walls or in the archive, never both, never twice */
+  for (let d = 7; d < 30; d++) {
+    const r = rotate(g, `2026-12-${String(d).padStart(2, "0")}`);
+    const all = [...r.works, ...(r.archive ?? [])];
+    expect(new Set(all).size).toBe(9);
+    expect(all.every((id) => id && WORKS[id])).toBe(true);
+  }
+  /* works in progress stay wrapped in the archive */
+  WORKS["test-parcel"] = { ...WORKS.lightbulb, id: "test-parcel", created: "2026-12-01T00:00", wrapped: true };
+  const withParcel = rotate({ ...g, archive: ["lightbulb", "test-parcel"] }, "2026-12-10");
+  expect(withParcel.works).not.toContain("test-parcel");
+  expect(withParcel.archive).toContain("test-parcel");
+  delete WORKS["test-parcel"];
+  /* the other galleries don't rotate */
+  for (const other of GALLERIES.filter((x) => x !== g)) expect(rotate(other, "2026-12-10")).toBe(other);
+});
+
+/* ---------- search engines ---------- */
+
+test("the sitemap lists every gallery and its archive, and robots.txt points to it", async ({ request }) => {
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  expect(sitemap).toContain("<loc>https://keithbsmith.com</loc>");
+  expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/ai-playground</loc>");
+  expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/ai-playground/archive</loc>");
+  expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/games-and-mods/archive</loc>");
+  const robots = await (await request.get("/robots.txt")).text();
+  expect(robots).toContain("Sitemap: https://keithbsmith.com/sitemap.xml");
+});
+
+/* ---------- list view ---------- */
+
+test("desktop visitors can switch to the list view and back, and it's remembered", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground");
+  await page.getByRole("button", { name: /Switch to list view/ }).click();
+  await expect(page.locator(".flat")).toBeVisible();
+  await expect(page.locator(".museum")).toBeHidden();
+  await expect(page.locator(".flat h1")).toBeFocused();
+
+  /* remembered on the next page */
+  await page.goto("/galleries/ai-playground/archive");
+  await expect(page.locator(".flat-archive")).toBeVisible();
+  await expect(page.locator(".archive")).toBeHidden();
+
+  await page.getByRole("button", { name: "Switch back to the 3D room view" }).click();
+  await expect(page.locator(".archive")).toBeVisible();
+  await expect(page.locator(".archive .parcel").first()).toBeAttached();
+  await expect(page.getByRole("button", { name: /Switch to list view/ })).toBeFocused();
+  expect(errors).toEqual([]);
 });

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FloorPlan from "./FloorPlan";
+import ViewToggle from "./ViewToggle";
+import { getView, onViewChange } from "@/lib/view";
 import Theatre from "./Theatre";
 import WorkDetails, { Picture } from "./WorkDetails";
 import { createArchive, type ArchiveHandle } from "@/lib/archive";
@@ -83,7 +85,7 @@ export default function Archive({ slug }: { slug: string }) {
     let t: number | undefined;
 
     const start = () => {
-      if (handle.current || flat.matches) return;
+      if (handle.current || flat.matches || getView() === "list") return;
       handle.current = createArchive({
         root,
         scene,
@@ -113,11 +115,13 @@ export default function Archive({ slug }: { slug: string }) {
       setMode("idle");
       setMapOpen(false);
     };
-    const onBreakpoint = () => (flat.matches ? stop() : start());
+    const onBreakpoint = () => (flat.matches || getView() === "list" ? stop() : start());
     start();
     flat.addEventListener("change", onBreakpoint);
+    const offView = onViewChange(onBreakpoint);
     return () => {
       flat.removeEventListener("change", onBreakpoint);
+      offView();
       stop();
     };
   }, [g]);
@@ -216,6 +220,7 @@ export default function Archive({ slug }: { slug: string }) {
         <span className="where">
           Gallery {g.number} · {g.name} · Archive
         </span>
+        <ViewToggle to="list" />
         <button type="button" className="hbtn" onClick={openMap} aria-haspopup="dialog">
           Map
         </button>

@@ -13,6 +13,9 @@
  * - `archive` lists works kept in the gallery's archive, the storeroom through its back door
  *   (/galleries/<slug>/archive). They stand wrapped in its racks; the archive's list shows the
  *   gallery's works on view first, then these.
+ * - A gallery with `rotation` rehangs itself every day: its works and archive are pooled, put in
+ *   the order they were made (`created`), and the walls show the next run of them, one further along
+ *   each day. See `rotate`.
  */
 
 export type Link = { label: string; href: string };
@@ -48,6 +51,8 @@ export type Work = {
   play?: { src: string; title: string; needs?: string };
   /** Still in brown paper (a work in progress): shown wrapped, with no plate */
   wrapped?: boolean;
+  /** When the work was begun, "YYYY-MM-DDTHH:MM" (local time). Orders a rotating gallery */
+  created?: string;
   /** A catalogue work (like WePlay) lists a whole body of work in its panel */
   catalogueList?: {
     featured: FeaturedMod[];
@@ -71,6 +76,9 @@ export type Gallery = {
   floorPlinths?: boolean;
   /** Ids of works kept in the gallery's archive, in rack order */
   archive?: string[];
+  /** Rehang daily in the order the works were made. `from` is the day ("YYYY-MM-DD", New York time)
+      the walls show the oldest works; each day after, the run moves on by one. See `rotate` */
+  rotation?: { from: string };
   /** Room rectangle on the map (600 x 330 canvas): the archive takes the top 40 units, behind
       the gallery's back door */
   plan: { x: number; y: number; w: number; h: number };
@@ -273,6 +281,7 @@ export const WORKS: Record<string, Work> = {
     title: "Chameleon",
     catalogue: "unity_ml-agents_exhibits · after unity_00_09_ml-agents_chameleon (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
+    created: "2026-12-05T08:20",
     art: "chameleon",
     tag: "Trained agent, WebGL",
     label: [
@@ -291,6 +300,7 @@ export const WORKS: Record<string, Work> = {
     title: "Cube Guy",
     catalogue: "unity_ml-agents_exhibits · after unity_00_07_ml-agents_warehouse (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
+    created: "2026-12-05T12:49",
     art: "cubeguy",
     tag: "Trained agent, WebGL",
     label: [
@@ -310,6 +320,7 @@ export const WORKS: Record<string, Work> = {
     title: "Doom Clone",
     catalogue: "unity_ml-agents_exhibits · after unity_00_11_ml-agents_doom_clone (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    created: "2026-12-05T14:39",
     art: "doom",
     tag: "Trained agent, raycaster",
     label: [
@@ -328,6 +339,7 @@ export const WORKS: Record<string, Work> = {
     title: "Parking Lot",
     catalogue: "unity_ml-agents_exhibits · after unity_00_16_ml-agents_parking_lot (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained networks run here in JavaScript",
+    created: "2026-12-05T18:59",
     art: "parking",
     tag: "Trained agent, WebGL",
     label: [
@@ -346,6 +358,7 @@ export const WORKS: Record<string, Work> = {
     title: "Infinite Road",
     catalogue: "unity_ml-agents_exhibits · after unity_00_15_ml-agents_infinite_road (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    created: "2026-12-05T18:10",
     art: "road",
     tag: "Trained agent, WebGL",
     label: [
@@ -364,6 +377,7 @@ export const WORKS: Record<string, Work> = {
     title: "Maze",
     catalogue: "unity_ml-agents_exhibits · after unity_00_10_ml-agents_maze_solver (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    created: "2026-12-06T12:06",
     art: "maze",
     tag: "Trained agent, Canvas",
     label: [
@@ -382,6 +396,7 @@ export const WORKS: Record<string, Work> = {
     title: "Line Follower",
     catalogue: "unity_ml-agents_exhibits · Line Follower",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum on a camera · the trained network runs here in JavaScript",
+    created: "2026-12-06T12:20",
     art: "linefollower",
     tag: "Trained agent, camera",
     label: [
@@ -400,6 +415,7 @@ export const WORKS: Record<string, Work> = {
     title: "Biplane",
     catalogue: "unity_ml-agents_exhibits · Biplane",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    created: "2026-12-06T10:30",
     art: "biplane",
     tag: "Trained agent, WebGL",
     label: [
@@ -413,9 +429,29 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch it fly; New sky starts over and Course steps through the five lessons. Camera switches between chase, wingman, ringside and orbit, and Its eyes shows the three rings it sees.",
     },
   },
+  lightbulb: {
+    id: "lightbulb",
+    title: "Lightbulb",
+    catalogue: "unity_ml-agents_exhibits · Lightbulb",
+    medium: "2026 · Unity ML-Agents, C#, two agents trained together with PPO · the trained networks run here in JavaScript",
+    created: "2026-12-06T16:57",
+    art: "lightbulb",
+    tag: "Trained agents, Canvas",
+    label: [
+      "Two small cubes in two rooms, and one light bulb on the wall between them. The pink one, the Speaker, is shown a secret: a red cube, a green ball or a blue cylinder. The blue one, the Listener, has all three on pedestals in a shuffled order, and sees nothing of the other room but the bulb. The Speaker gets three blinks, each on or off; then the Listener walks to the pedestal it thinks holds the secret. Both are paid only when it gets it right.",
+      "Nobody told them what a blink means. They settled it between them in under ten minutes of training, sixty-four pairs at a time: dark all three times for the red cube, on all three times for the green ball, one blink in the middle for the blue cylinder. Red and green came first; a third of the way through, blue still had no word of its own and the pair was right 61% of the time. The finished pair is right 99.9% of the time. Shown the five patterns the Speaker never uses, the Listener seems to count: no blinks is red, one is probably blue, two could be green or blue, three is green.",
+      "Here both networks run in plain JavaScript, with their weights copied out of the trained models: the Speaker takes 6 numbers, the Listener 12, each through two layers of 64. Brain steps back through the same training run to watch the language form, and You speak hands you the bulb.",
+    ],
+    play: {
+      src: "/games/lightbulb/index.html",
+      title: "Lightbulb",
+      needs: "Watch them play; Secret picks what the Speaker sees and Brain steps back through training. You speak hands you the bulb: set three blinks and Send. Their language shows what every pattern means to each of them.",
+    },
+  },
 };
 
-export const GALLERIES: Gallery[] = [
+/** The galleries as hung by hand. GALLERIES, below, is what's on the walls today */
+const HUNG: Gallery[] = [
   {
     slug: "games-and-mods",
     number: "01",
@@ -448,12 +484,47 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: ["line-follower", "biplane", "chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "maze"],
+    /* In the order they were made, oldest first; `rotation` rehangs them daily */
+    works: ["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"],
     plinths: [2],
     floorPlinths: true,
+    archive: ["lightbulb"],
+    rotation: { from: "2026-12-07" },
     plan: { x: 310, y: 175, w: 270, h: 132 },
   },
 ];
+
+/** Today, as "YYYY-MM-DD" in New York. next.config.mjs fixes it when the site is built (MUSEUM_DAY), so
+    the server and the browser agree; the daily rebuild (.github/workflows/daily-rotation.yml) moves it on. */
+export const MUSEUM_DAY: string | undefined = process.env.MUSEUM_DAY || undefined;
+
+const byCreated = (a: string, b: string) => (WORKS[a]?.created ?? "").localeCompare(WORKS[b]?.created ?? "");
+const dayNumber = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
+
+/**
+ * A rotating gallery as it hangs on `day`. Its works and archive are pooled and put in the order they
+ * were made; on `rotation.from` the walls show the oldest, slot by slot clockwise, and each day after
+ * the run moves on by one: the oldest on view goes into the archive and the next newer one comes out,
+ * wrapping round to the oldest again after the newest. Works in progress (`wrapped`) stay in the
+ * archive. A gallery without `rotation`, or with no more works than slots, keeps its hand hanging
+ * (sorted, for a rotating one).
+ */
+export function rotate(g: Gallery, day: string | undefined = MUSEUM_DAY): Gallery {
+  if (!g.rotation || !day) return g;
+  const slots = g.floorPlinths ? 8 : 6; // slotCount, which is defined further down
+  const ids = [...g.works, ...(g.archive ?? [])].filter((id): id is string => !!id && !!WORKS[id]);
+  const held = ids.filter((id) => WORKS[id].wrapped);
+  const pool = ids.filter((id) => !WORKS[id].wrapped).sort(byCreated);
+  if (pool.length <= slots)
+    return { ...g, works: [...pool, ...Array<null>(slots - pool.length).fill(null)], archive: held };
+  const n = pool.length;
+  const start = (((dayNumber(day) - dayNumber(g.rotation.from)) % n) + n) % n;
+  const works = Array.from({ length: slots }, (_, i) => pool[(start + i) % n]);
+  const archive = [...pool.filter((id) => !works.includes(id)), ...held];
+  return { ...g, works, archive };
+}
+
+export const GALLERIES: Gallery[] = HUNG.map((g) => rotate(g));
 
 export const ENTRANCE = GALLERIES[0];
 

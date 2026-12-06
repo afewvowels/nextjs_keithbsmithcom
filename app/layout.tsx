@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { Analytics } from "@vercel/analytics/next";
+import { VIEW_SCRIPT } from "@/lib/view";
 import "./globals.css";
 
 /* TeX Gyre Heros: an open-source Helvetica (GUST Font License), trimmed to Latin
@@ -32,8 +34,16 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={heros.variable}>
-      <body>{children}</body>
+    /* suppressHydrationWarning: the script below may set data-view before React hydrates */
+    <html lang="en" className={heros.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: VIEW_SCRIPT }} />
+      </head>
+      <body>
+        {children}
+        {/* Vercel Web Analytics: page views, counted on the live site only */}
+        <Analytics />
+      </body>
     </html>
   );
 }

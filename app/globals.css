@@ -1004,8 +1004,47 @@ button.tag:focus-visible {
   }
 }
 
+/* List view on desktop (lib/view.ts): the flat layout in place of the room, as a centred column */
+html[data-view="list"] .museum {
+  display: none;
+}
+
+html[data-view="list"] .flat {
+  display: block;
+  max-width: 720px;
+  margin: 0 auto;
+  padding-top: 28px;
+}
+
+html[data-view="list"] .flat-work .fr {
+  max-width: 440px;
+}
+
+.flat h1:focus {
+  outline: none;
+}
+
 .flat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: 40px;
+}
+
+/* "Room view" only where the room can be shown: desktop, in list view */
+.view-room {
+  display: none;
+}
+
+html[data-view="list"] .view-room {
+  display: inline-block;
+}
+
+@media (max-width: 700px), (pointer: coarse) and (max-width: 900px) {
+  html[data-view="list"] .view-room {
+    display: none;
+  }
 }
 
 .flat h1 {
