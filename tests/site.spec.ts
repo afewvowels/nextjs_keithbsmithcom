@@ -186,6 +186,25 @@ test("the Line Follower drives in the screening room, and you can draw it some t
   expect(errors).toEqual([]);
 });
 
+test("the Maze sits on the right floor plinth and explores in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#maze");
+  await expect(panel(page).getByRole("heading", { name: "Maze", level: 2 })).toBeVisible();
+  await expect(page.locator(".room .globe")).toHaveCount(3);
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#maze")).toBeAttached();
+  await expect(game.locator("#score")).toContainText("maze 1");
+  await game.getByRole("button", { name: "Teacher" }).click();
+  await expect(game.locator("#status")).toContainText("Teacher view");
+  await game.getByRole("button", { name: "Size: 10 × 10" }).click();
+  await expect(game.locator("#status")).toContainText("12 × 12");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("the game is served as a static page for phones", async ({ page }) => {
   const res = await page.goto("/games/assignment-04/index.html");
   expect(res?.status()).toBe(200);
@@ -355,15 +374,14 @@ test("the archive's racks list the works on view, then the archived ones", async
   await page.keyboard.press("Enter");
   await expect(panel(page)).toHaveClass(/open/);
   await expect(panel(page).locator("h3")).toHaveText(["On view in Gallery 04", "Archived works"]);
-  await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(6);
-  await expect(panel(page).locator(".list").nth(1).locator("button")).toHaveCount(1);
+  await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(8);
+  await expect(panel(page).getByText("Nothing archived yet.")).toBeVisible();
 
-  /* picking one pulls it out of the rack, shows it framed, and switches the panel to it */
+  /* picking one shows it framed and switches the panel to it */
   await panel(page).getByRole("button", { name: /Parking Lot/ }).click();
   await expect(panel(page).getByRole("heading", { name: "Parking Lot", level: 2 })).toBeVisible();
   await expect(page).toHaveURL(/#parking-lot$/);
-  await expect(page.locator(".preview")).toHaveClass(/wrap/);
-  await expect(page.locator(".parcel.out")).toHaveCount(1);
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
 
   await page.keyboard.press("Escape");
   await expect(panel(page).getByRole("heading", { name: "The Archive", level: 2 })).toBeVisible();
@@ -382,6 +400,24 @@ test("a work on view in the archive plays from its framed preview", async ({ pag
   await expect(page.locator(".preview")).toHaveClass(/on/);
   await page.locator(".preview").click();
   await expect(page.locator(".theatre")).toHaveClass(/on/);
+});
+
+test("the Parking Lot parks on a floor plinth, and its drivers can be swapped", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#parking-lot");
+  await expect(panel(page).getByRole("heading", { name: "Parking Lot", level: 2 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Parking Lot" }).first()).toBeAttached();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#gl")).toBeAttached();
+  await expect(game.getByRole("button", { name: "New lot" })).toBeVisible();
+  await game.getByRole("button", { name: "Maniac" }).click();
+  await expect(game.getByRole("button", { name: "Maniac" })).toHaveAttribute("aria-pressed", "true");
+  await expect(game.locator("#score")).toContainText("launched");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
 });
 
 test("the archive's title opens the map, which shows each gallery with its archive", async ({ page }) => {
@@ -406,7 +442,7 @@ test("phones get the archive as two lists, Gallery and Archived", async ({ page 
   await page.goto("/galleries/ai-playground/archive");
   await expect(page.locator(".flat-archive")).toBeVisible();
   await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
-  await expect(page.locator(".arc-item")).toHaveCount(7);
+  await expect(page.locator(".arc-item")).toHaveCount(8);
   await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
   await expect(page.locator("#biplane .plate")).toBeVisible();
 });

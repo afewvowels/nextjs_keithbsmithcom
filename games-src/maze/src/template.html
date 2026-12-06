@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maze</title>
+<style>
+  /* Maze: a trained agent finds its way out of a new maze, with no breadcrumbs. Museum chrome over the maze. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; --blue: #2f7cf6; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#maze { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  canvas#maze.editing { cursor: pointer; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #eyes { right: 14px; top: 58px; padding: 8px 10px; border-radius: 10px; background: rgba(253, 252, 249, 0.92);
+    border: 1px solid var(--ink); pointer-events: none; width: 150px; font-variant-numeric: tabular-nums; }
+  #eyes canvas { display: block; width: 150px; height: 150px; }
+  #eyes .cap { font-size: 11px; color: var(--soft); margin: 4px 0 6px; line-height: 1.3; }
+  #eyes .row { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11px; color: var(--soft); }
+  #eyes .row span { width: 38px; }
+  #eyes .p { flex: 1; height: 8px; border-radius: 2px; background: rgba(42, 40, 37, 0.12); position: relative; overflow: hidden; }
+  #eyes .p i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+  #eyes .h { font-size: 11px; color: var(--soft); margin-top: 8px; }
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  @media (max-width: 900px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    #eyes { display: none !important; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="maze" tabindex="0" aria-label="Seen from above: a small green cube, driven by a trained agent, finding its way through a maze to a gold gem, leaving a blue trail where it has been"></canvas>
+<div class="ui top">
+  <div class="plaque"><b>Maze</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score"></div>
+</div>
+<div class="ui" id="eyes" aria-hidden="true">
+  <canvas id="mem" width="150" height="150"></canvas>
+  <div class="cap">Its memory: the 5 × 5 cells round it, turned the way it faces. Darker blue, more visits.</div>
+  <div class="row"><span>stay</span><div class="p"><i id="m0"></i></div></div>
+  <div class="row"><span>forward</span><div class="p"><i id="m1"></i></div></div>
+  <div class="row"><span>back</span><div class="p"><i id="m2"></i></div></div>
+  <div class="row" style="margin-top:6px"><span>straight</span><div class="p"><i id="t0"></i></div></div>
+  <div class="row"><span>left</span><div class="p"><i id="t1"></i></div></div>
+  <div class="row"><span>right</span><div class="p"><i id="t2"></i></div></div>
+  <div class="h">How sure it is of each choice, ten times a second.</div>
+</div>
+<p class="ui hint" id="hint">No breadcrumbs: it sees 16 rays, a compass to the gem and its own memory of where it has been. Press Edit to move walls or the gem.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="new">New maze</button>
+  <button id="size">Size: 10 × 10</button>
+  <button id="loops">Loops: some</button>
+  <button id="edit" aria-pressed="false">Edit</button>
+  <button id="teacher" aria-pressed="false">Teacher</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="eyesbtn" aria-pressed="true">Its eyes</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAIN = "%%BRAIN%%";
+const decide = (() => {
+  const bin = atob(BRAIN), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return makeBrain(f16ToF32(new Uint16Array(u.buffer)));
+})();
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------------- State ---------------- */
+const SIZES = [[4, "Cupboard"], [6, "Garden"], [8, "Estate"], [10, "Labyrinth"], [12, "Minotaur"]];
+const LOOPS = [["some", 0.25], ["few", 0.1], ["none", 0]];
+const SPEEDS = [1, 2, 4, 0.5];
+let sizeIdx = 3, loopIdx = 0, speedIdx = 0, showEyes = true, editMode = false, teacher = false, paused = false;
+const rand = mulberry32((Math.random() * 4294967296) >>> 0);
+const world = new MazeWorld(rand);
+let act = [0, 0], steps = 0, time = 0, walked = 0, startD = 1, phase = "run", phaseTime = 0, reachable = true;
+let mazes = 0, solved = 0, gaveUp = 0, lastStatus = "", route = null;
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+
+function newMaze() {
+  const [n, name] = SIZES[sizeIdx];
+  world.generate(n, LOOPS[loopIdx][1]);
+  world.place(Math.floor(rand() * 4) * Math.PI / 2 + (rand() - 0.5) * 0.6);
+  startD = Math.max(1, world.dist[world.cell]);
+  steps = 0; time = 0; walked = 0; phase = "run"; phaseTime = 0; act = [0, 0]; route = null; reachable = true;
+  mazes++;
+  setStatus(n <= 10 ? `${n} × ${n}, like its "${name}" lesson` : `${n} × ${n}: bigger than anything it trained on`);
+  layout();
+}
+
+/** After an edit: the hidden teacher's distances again, and whether there is still a way out. */
+function remeasure() {
+  world.dist = world.bfs(world.goal);
+  reachable = world.dist[world.cell] >= 0;
+  if (world.dist[world.start] >= 0) startD = Math.max(1, world.dist[world.start]);
+  route = null;
+  if (!reachable) setStatus("No way through: open a wall");
+  else if (phase === "run") setStatus("Edited: it carries on with what it remembers");
+}
+
+/** The shortest way from where it started, for the reveal after it gets out (and the Teacher view). */
+function shortestRoute(from) {
+  const n = world.size, pts = [];
+  let c = from;
+  if (world.dist[c] < 0) return null;
+  while (true) {
+    pts.push(c);
+    if (c === world.goal) break;
+    const cx = c % n, cy = (c / n) | 0;
+    let next = -1;
+    for (const d of DIRS) if (world.open[c] & d[0]) {
+      const nc = (cy + d[2]) * n + cx + d[1];
+      if (world.dist[nc] === world.dist[c] - 1) { next = nc; break; }
+    }
+    if (next < 0) break;
+    c = next;
+  }
+  return pts;
+}
+
+/* ---------------- Exploring (as MazeAgent.cs, but with three times the time) ---------------- */
+function tick() {
+  if (phase !== "run") return;
+  if (steps % P.decisionPeriod === 0) act = decide(world.observe(true), rand);
+  world.step(act[0], act[1]);
+  steps++; time += P.dt;
+  if (world.entered) walked++;
+  if (world.atGoal()) {
+    solved++; phase = "won"; phaseTime = 0;
+    route = shortestRoute(world.start);
+    setStatus(`Out in ${time.toFixed(1)} s. Shortest route ${startD} cells; it walked ${walked + 1}`);
+  } else if (time > 3 * world.timeLimit()) {
+    gaveUp++; phase = "lost"; phaseTime = 0;
+    route = shortestRoute(world.cell);
+    setStatus("Still lost after three times its training limit. Here was the way");
+  }
+}
+
+/* ---------------- Drawing ---------------- */
+const canvas = $("maze"), ctx = canvas.getContext("2d");
+const mem = $("mem"), mctx = mem.getContext("2d");
+let dpr = 1, VW = 0, VH = 0, cell = 40, ox = 0, oy = 0;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  VW = innerWidth; VH = innerHeight;
+  canvas.width = Math.round(VW * dpr); canvas.height = Math.round(VH * dpr);
+  const n = world.size || 10;
+  const barTop = $("bar").getBoundingClientRect().top;
+  const top = VW <= 720 ? $("score").getBoundingClientRect().bottom + 10 : 62;
+  const bottom = Math.max(70, VH - barTop + 10) + ($("hint").style.opacity === "0" ? 0 : 34);
+  const side = VW > 720 && showEyes ? 190 : 14;
+  cell = Math.max(8, Math.min((VW - 2 * side) / n, (VH - top - bottom) / n));
+  ox = (VW - n * cell) / 2; oy = top + (VH - top - bottom - n * cell) / 2;
+  const hint = $("hint");
+  hint.style.bottom = `${Math.round(VH - barTop + 8)}px`;
+}
+addEventListener("resize", layout);
+
+// maze x (east) and y (north) to the screen: north is up
+const sx = (x) => ox + x * cell, sy = (y) => oy + (world.size - y) * cell;
+const FLOOR = [219, 214, 201], TRAIL = [115, 158, 242], START = [158, 217, 153];
+const mix = (a, b, t) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
+
+function render(now) {
+  const n = world.size;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#2b2f3a"; ctx.fillRect(0, 0, VW, VH);
+  // floor: its trail, deeper blue for more visits (the same memory it reads)
+  const far = Math.max(1, ...world.dist);
+  for (let c = 0; c < n * n; c++) {
+    const x = c % n, y = (c / n) | 0, v = world.visits[c];
+    let col;
+    if (teacher && world.dist[c] >= 0) col = mix([238, 210, 140], [92, 86, 120], world.dist[c] / far);
+    else if (teacher) col = "rgb(70, 70, 80)";
+    else if (v > 0) col = mix(FLOOR, TRAIL, 0.15 + 0.85 * visitValue(v));
+    else if (c === world.start) col = mix(FLOOR, START, 0.6);
+    else col = `rgb(${FLOOR.join(",")})`;
+    ctx.fillStyle = col;
+    ctx.fillRect(sx(x), sy(y + 1), cell + 0.5, cell + 0.5);
+  }
+  // the goal
+  const [gx, gy] = world.goalCentre();
+  ctx.fillStyle = "rgba(224, 178, 58, 0.55)";
+  ctx.beginPath(); ctx.arc(sx(gx), sy(gy), cell * 0.36, 0, Math.PI * 2); ctx.fill();
+  const spin = reduceMotion ? 0.6 : now / 700, bob = reduceMotion ? 0 : Math.sin(now / 400) * 0.03;
+  ctx.save(); ctx.translate(sx(gx), sy(gy + bob)); ctx.rotate(spin); ctx.scale(cell, cell);
+  ctx.fillStyle = "#f2c94c"; ctx.strokeStyle = "#7a5a12"; ctx.lineWidth = 0.025;
+  ctx.beginPath(); ctx.moveTo(0, -0.17); ctx.lineTo(0.13, 0); ctx.lineTo(0, 0.17); ctx.lineTo(-0.13, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // the shortest route, after it gets out (or in Teacher view)
+  const shown = route || (teacher ? shortestRoute(world.cell) : null);
+  if (shown && shown.length > 1) {
+    ctx.beginPath();
+    shown.forEach((c, i) => { const x = sx((c % n) + 0.5), y = sy(((c / n) | 0) + 0.5); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.strokeStyle = "rgba(160, 110, 10, 0.9)"; ctx.lineWidth = Math.max(2, cell * 0.08); ctx.setLineDash([cell * 0.18, cell * 0.12]);
+    ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // rays and compass
+  if (showEyes && phase === "run") {
+    const ax = sx(world.x), ay = sy(world.y);
+    for (let r = 0; r < P.rays; r++) {
+      const a = world.h + r * 2 * Math.PI / P.rays;
+      const [d, g] = world.ray(a);
+      ctx.strokeStyle = g ? "rgba(242, 201, 76, 0.95)" : "rgba(47, 124, 246, 0.38)";
+      ctx.lineWidth = g ? 2 : 1;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(sx(world.x + Math.sin(a) * d), sy(world.y + Math.cos(a) * d)); ctx.stroke();
+      if (!g && d < P.rayRange) { ctx.fillStyle = "rgba(47, 124, 246, 0.7)"; ctx.fillRect(sx(world.x + Math.sin(a) * d) - 1.5, sy(world.y + Math.cos(a) * d) - 1.5, 3, 3); }
+    }
+    const ca = Math.atan2(gx - world.x, gy - world.y), rr = cell * 0.42;
+    ctx.save(); ctx.translate(ax, ay); ctx.rotate(ca);
+    ctx.fillStyle = "rgba(242, 201, 76, 0.95)"; ctx.strokeStyle = "#7a5a12"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, -rr - cell * 0.12); ctx.lineTo(cell * 0.07, -rr); ctx.lineTo(-cell * 0.07, -rr); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // walls, with a soft shadow so they stand up off the floor
+  ctx.save();
+  ctx.shadowColor = "rgba(20, 22, 30, 0.45)"; ctx.shadowBlur = cell * 0.12; ctx.shadowOffsetX = cell * 0.05; ctx.shadowOffsetY = cell * 0.08;
+  ctx.strokeStyle = "#4d5469"; ctx.lineWidth = Math.max(2, cell * P.wallHalf * 2.4); ctx.lineCap = "square";
+  ctx.beginPath();
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++)
+    for (const [ax, ay, bx, by] of world.ownedWalls(i, j)) { ctx.moveTo(sx(ax), sy(ay)); ctx.lineTo(sx(bx), sy(by)); }
+  ctx.stroke();
+  ctx.restore();
+
+  // the agent: a green cube with eyes, 0.44 cells across like its collision circle
+  ctx.save();
+  ctx.translate(sx(world.x), sy(world.y)); ctx.rotate(world.h); ctx.scale(cell, cell);
+  ctx.fillStyle = "rgba(20, 22, 30, 0.25)"; roundRect(-0.2 + 0.03, -0.2 + 0.05, 0.4, 0.4, 0.07); ctx.fill();
+  ctx.fillStyle = "#5ccc6b"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 0.025;
+  roundRect(-0.2, -0.2, 0.4, 0.4, 0.07); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#16161a";
+  roundRect(-0.12, -0.19, 0.07, 0.09, 0.02); ctx.fill(); roundRect(0.05, -0.19, 0.07, 0.09, 0.02); ctx.fill();
+  ctx.restore();
+
+  if (editMode) {
+    ctx.fillStyle = "rgba(253, 252, 249, 0.9)"; ctx.font = "12px Helvetica Neue, Helvetica, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Click a wall to open or close it. Click a cell to move the gem there.", VW / 2, oy - 8);
+    ctx.textAlign = "left";
+  }
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function drawPanel() {
+  $("eyes").hidden = !showEyes;
+  if (!showEyes) return;
+  const o = world.observe(true), base = P.rays * 2 + 3, k = P.patch, s = mem.width / k;
+  mctx.clearRect(0, 0, mem.width, mem.height);
+  for (let r = 0; r < k; r++) for (let c = 0; c < k; c++) {
+    const v = o[base + r * k + c];
+    if (v < 0) {
+      mctx.fillStyle = "#3a3e4b"; mctx.fillRect(c * s, r * s, s, s);
+      mctx.strokeStyle = "rgba(255, 255, 255, 0.12)"; mctx.beginPath();
+      for (let t = -s; t < s; t += 6) { mctx.moveTo(c * s + t, r * s + s); mctx.lineTo(c * s + t + s, r * s); }
+      mctx.stroke();
+    } else {
+      mctx.fillStyle = mix(FLOOR, TRAIL, v === 0 ? 0 : 0.15 + 0.85 * v);
+      mctx.fillRect(c * s, r * s, s, s);
+    }
+  }
+  mctx.strokeStyle = "rgba(42, 40, 37, 0.35)"; mctx.lineWidth = 1;
+  for (let i = 0; i <= k; i++) { mctx.beginPath(); mctx.moveTo(i * s + 0.5, 0); mctx.lineTo(i * s + 0.5, mem.height); mctx.moveTo(0, i * s + 0.5); mctx.lineTo(mem.width, i * s + 0.5); mctx.stroke(); }
+  // itself in the middle, facing up
+  const cx = 2.5 * s, cy = 2.5 * s;
+  mctx.fillStyle = "#5ccc6b"; mctx.strokeStyle = "#2a2825"; mctx.lineWidth = 1.2;
+  mctx.beginPath(); mctx.moveTo(cx, cy - s * 0.32); mctx.lineTo(cx + s * 0.26, cy + s * 0.24); mctx.lineTo(cx - s * 0.26, cy + s * 0.24); mctx.closePath(); mctx.fill(); mctx.stroke();
+  const p = decide.probs;
+  for (let i = 0; i < 3; i++) { $("m" + i).style.width = `${(p[0][i] * 100).toFixed(0)}%`; $("t" + i).style.width = `${(p[1][i] * 100).toFixed(0)}%`; }
+}
+
+function updateScore() {
+  $("score").textContent = `maze ${mazes} · out of ${solved}${gaveUp ? ` · gave up ${gaveUp}` : ""} · ${time.toFixed(1)} s`;
+}
+
+/* ---------------- Editing ---------------- */
+canvas.addEventListener("pointerdown", (e) => {
+  if (!editMode) return;
+  const r = canvas.getBoundingClientRect();
+  const fx = (e.clientX - r.left - ox) / cell, fy = world.size - (e.clientY - r.top - oy) / cell, n = world.size;
+  if (fx < 0 || fy < 0 || fx > n || fy > n) return;
+  const dx = Math.abs(fx - Math.round(fx)), dy = Math.abs(fy - Math.round(fy));
+  const toggle = (c1, bit1, c2, bit2) => {
+    if (world.open[c1] & bit1) { world.open[c1] &= ~bit1; world.open[c2] &= ~bit2; }
+    else { world.open[c1] |= bit1; world.open[c2] |= bit2; }
+  };
+  if (Math.min(dx, dy) < 0.2) {
+    if (dx < dy) {                       // a north-south wall at x = round(fx)
+      const x = Math.round(fx), y = Math.floor(fy);
+      if (x <= 0 || x >= n || y < 0 || y >= n) return;
+      toggle(y * n + x - 1, E, y * n + x, W);
+    } else {                             // an east-west wall at y = round(fy)
+      const y = Math.round(fy), x = Math.floor(fx);
+      if (y <= 0 || y >= n || x < 0 || x >= n) return;
+      toggle((y - 1) * n + x, N, y * n + x, S);
+    }
+  } else {
+    const c = Math.floor(fy) * n + Math.floor(fx);
+    if (c === world.cell) return;
+    world.goal = c;
+  }
+  if (phase !== "run") { phase = "run"; }
+  remeasure();
+});
+
+/* ---------------- Controls and loop ---------------- */
+$("new").addEventListener("click", newMaze);
+$("size").addEventListener("click", (e) => { sizeIdx = (sizeIdx + 1) % SIZES.length; e.currentTarget.textContent = `Size: ${SIZES[sizeIdx][0]} × ${SIZES[sizeIdx][0]}`; newMaze(); });
+$("loops").addEventListener("click", (e) => { loopIdx = (loopIdx + 1) % LOOPS.length; e.currentTarget.textContent = `Loops: ${LOOPS[loopIdx][0]}`; newMaze(); });
+$("edit").addEventListener("click", (e) => { editMode = !editMode; e.currentTarget.setAttribute("aria-pressed", String(editMode)); canvas.className = editMode ? "editing" : ""; $("hint").style.opacity = "0"; layout(); });
+$("teacher").addEventListener("click", (e) => {
+  teacher = !teacher; e.currentTarget.setAttribute("aria-pressed", String(teacher));
+  if (teacher) setStatus("Teacher view: the maze distance it was paid against in training. It never sees this");
+});
+$("speed").addEventListener("click", (e) => { speedIdx = (speedIdx + 1) % SPEEDS.length; e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`; });
+$("eyesbtn").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); layout(); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.target instanceof HTMLButtonElement && (e.code === "Space" || e.code === "Enter")) return;
+  const k = { KeyN: "new", KeyZ: "size", KeyO: "loops", KeyX: "edit", KeyT: "teacher", KeyF: "speed", KeyE: "eyesbtn" }[e.code];
+  if (k) $(k).click();
+  if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+});
+
+const params = new URLSearchParams(location.search);
+const askSize = +params.get("size");
+if (SIZES.some(([n]) => n === askSize)) { sizeIdx = SIZES.findIndex(([n]) => n === askSize); $("size").textContent = `Size: ${askSize} × ${askSize}`; }
+newMaze();
+
+let last = performance.now(), acc = 0;
+function frameLoop(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now;
+  if (!paused) {
+    if (phase === "run" && reachable) {
+      acc += dt * SPEEDS[speedIdx];
+      let k = 0;
+      while (acc >= P.dt && k++ < 600) { tick(); acc -= P.dt; }
+      if (acc > P.dt) acc = 0;
+    } else if (phase !== "run") {
+      phaseTime += dt;
+      if (phaseTime > (phase === "won" ? 3 : 4) && !editMode) newMaze();
+    }
+  }
+  render(now);
+  drawPanel();
+  updateScore();
+  requestAnimationFrame(frameLoop);
+}
+layout();
+requestAnimationFrame(frameLoop);
+setTimeout(() => { $("hint").style.opacity = "0"; layout(); }, 14000);
+</script>
+</body>
+</html>

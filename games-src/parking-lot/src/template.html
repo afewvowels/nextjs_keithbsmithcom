@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parking Lot</title>
+<style>
+  /* Parking Lot: three trained drivers on a procedural car park. Museum chrome over an open sky. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d2e8; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #gauge { right: 18px; bottom: 22px; padding: 8px 12px; border-radius: 10px; background: rgba(253, 252, 249, 0.85);
+    border: 1px solid var(--ink); font-variant-numeric: tabular-nums; pointer-events: none; min-width: 112px; }
+  #gauge .v { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  #gauge .u { color: var(--soft); font-size: 12px; margin-left: 3px; }
+  #gauge .row { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--soft); }
+  #gauge .track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: rgba(42, 40, 37, 0.15); overflow: hidden; }
+  #gauge .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: var(--ink); }
+  #gauge .fill.brake { background: #b8342a; }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100vw - 24px); overflow-x: auto; }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .seg { display: flex; gap: 2px; padding: 2px; border-radius: 999px; border: 1px solid rgba(42, 40, 37, 0.35); }
+  .seg button { border-color: transparent; padding: 0 13px; min-height: 36px; }
+  .sep { width: 1px; align-self: stretch; margin: 4px 2px; background: rgba(42, 40, 37, 0.25); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--ink); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 0 6px rgba(253, 252, 249, 0.9); }
+  @media (max-width: 760px) {
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+    #gauge { top: 92px; bottom: auto; right: 12px; min-width: 96px; padding: 6px 10px; }
+    #gauge .v { font-size: 18px; }
+    .bar { left: 12px; right: 12px; transform: none; justify-content: flex-start; }
+    .bar button { padding: 0 12px; }
+    .hint { bottom: 80px; }
+  }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="A small orange car, driven by a trained agent, finding its green parking space in a car park full of parked cars"></canvas>
+<div class="ui top"><div><b>Parking Lot</b><span id="status" aria-live="polite"></span></div><div id="score"></div></div>
+<div class="ui" id="gauge" aria-hidden="true">
+  <div><span class="v" id="kmh">0</span><span class="u">km/h</span></div>
+  <div class="row">steer<div class="track"><div class="fill" id="steerbar"></div></div></div>
+  <div class="row">pedal<div class="track"><div class="fill" id="pedalbar"></div></div></div>
+</div>
+<p class="ui hint" id="hint">The green space is its target. All it sees: sixteen rays, the way there and its own speed. Nobody showed it how to reverse.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <div class="seg" role="group" aria-label="Driver">
+    <button data-driver="student" aria-pressed="false" title="An early version of the careful driver, a third of the way through training (1)">Student</button>
+    <button data-driver="careful" aria-pressed="true" title="The finished driver: parks without bumping anything (2)">Careful</button>
+    <button data-driver="maniac" aria-pressed="false" title="Trained with bumps free and hurrying paid four times over; its front is a ramp (3)">Maniac</button>
+  </div>
+  <span class="sep" aria-hidden="true"></span>
+  <button id="new">New lot</button>
+  <button id="lot">Lot: Packed</button>
+  <button id="cam">Camera: Above</button>
+  <button id="eyes" aria-pressed="false">Its eyes</button>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAINS = %%BRAINS%%;
+const $ = (id) => document.getElementById(id);
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const brains = {};
+for (const [name, B] of Object.entries(BRAINS))
+  brains[name] = makeBrain(new Int8Array(bytes(B.q).buffer), new Float32Array(bytes(B.s).buffer), new Float32Array(bytes(B.b).buffer), B.meta);
+
+/* ---------------- Driving ---------------- */
+const LOTS = [["Packed", 1], ["Busy", 0.7], ["Quiet", 0.4]];
+const DRIVERS = { student: "Student", careful: "Careful", maniac: "Maniac" };
+const params = new URLSearchParams(location.search);
+let driver = DRIVERS[params.get("driver")] ? params.get("driver") : "careful";
+let lotIndex = Math.max(0, LOTS.findIndex(([n]) => n.toLowerCase() === (params.get("lot") || "").toLowerCase()));
+const GIVE_UP_STEPS = 400;   // the page gives up after 8 s with no progress (training waited 20 s)
+
+const car = makeCar(), obs = new Float32Array(P.ObservationSize), act = new Float32Array(2), rays = [];
+const prev = { pos: [0, 0], heading: 0, steer: 0 };
+let pause = 0, parked = 0, failed = 0, launchedTotal = 0, wheelSpin = 0, lotNo = 0;
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+function score() {
+  let s = `${parked} parked · ${failed} missed`;
+  if (driver === "maniac" || launchedTotal) s += ` · ${launchedTotal} car${launchedTotal === 1 ? "" : "s"} launched`;
+  $("score").textContent = s;
+}
+const START_WORDS = { "Same aisle": "starting in its aisle", Anywhere: "starting across the lot", Tight: "starting right beside it", "Lined up": "starting lined up", "Lined up facing away": "starting lined up, backwards" };
+
+function newLot() {
+  beginEpisode(car, Math.random, LOTS[lotIndex][1], driver === "maniac");
+  car.world.onLaunch = onLaunch;
+  act.fill(0); pause = 0; lotNo++;
+  prev.pos = car.pos.slice(); prev.heading = car.heading; prev.steer = car.steer;
+  flying.length = 0;
+  buildLot();
+  snapCamera = true;
+  const w = car.world;
+  setStatus(`${w.parked.length} cars, ${w.bays} row${w.bays > 1 ? "s" : ""} · ${START_WORDS[w.lastStart] || ""}`);
+  score();
+}
+
+function finish(text, ok) {
+  if (ok) parked++; else failed++;
+  setStatus(text); score();
+  pause = ok ? 2.2 : 1.8;
+  car.speed = 0;
+}
+
+function tick() {
+  prev.pos = car.pos.slice(); prev.heading = car.heading; prev.steer = car.steer;
+  if (pause > 0) { pause -= P.Dt; if (pause <= 0) newLot(); return; }
+  if (car.steps % P.DecisionPeriod === 0) brains[driver](observe(car, obs, rays), act, 1);
+  const before = car.launched;
+  const done = step(car, act[0], act[1]);
+  if (car.launched > before) { launchedTotal += car.launched - before; score(); }
+  wheelSpin += car.speed * P.Dt / 0.35;
+  const t = (car.steps * P.Dt).toFixed(1);
+  if (done) {
+    if (car.outcome === "Clean park") finish(car.launched ? `Parked in ${t} s, ${car.launched} car${car.launched > 1 ? "s" : ""} launched` : `Parked in ${t} s` + (car.bumps ? `, ${car.bumps} bump${car.bumps > 1 ? "s" : ""}` : ""), true);
+    else if (car.outcome === "Partial park") finish(`Parked, ${Math.round(car.coverage * 100)}% in`, true);
+    else if (car.outcome === "Crash") finish("Third bump: that's enough", false);
+    else if (car.outcome === "Stuck") finish("Gave up", false);
+    else finish("Out of time", false);
+  } else if (car.steps - car.bestStep > GIVE_UP_STEPS) finish("Gave up", false);
+}
+
+/* ---------------- WebGL ---------------- */
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+if (!gl) { $("nogl").hidden = false; throw new Error("WebGL 2 unavailable"); }
+
+const VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol;
+uniform mat4 uVP, uM; uniform highp int uMode;
+out vec3 vPos, vNor, vCol; out vec2 vNdc;
+void main() {
+  if (uMode == 3) { gl_Position = vec4(aPos.xy, 0.9999, 1.0); vNdc = aPos.xy; return; }
+  vec4 w = uM * vec4(aPos, 1.0);
+  vPos = w.xyz; vNor = mat3(uM) * aNor; vCol = aCol;
+  gl_Position = uVP * w;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vPos, vNor, vCol; in vec2 vNdc;
+uniform highp int uMode; uniform vec3 uTint, uCam, uSun; uniform float uAlpha; uniform mat4 uInvVP;
+out vec4 o;
+const vec3 TOP = vec3(0.42, 0.63, 0.90), HORIZON = vec3(0.80, 0.87, 0.93), GROUND = vec3(0.30, 0.34, 0.22);
+vec3 sky(vec3 d) { float t = max(d.y, 0.0); return mix(HORIZON, TOP, pow(t, 0.55)); }
+void main() {
+  if (uMode == 3) {
+    vec4 a = uInvVP * vec4(vNdc, 1.0, 1.0);
+    vec3 d = normalize(a.xyz / a.w - uCam);
+    vec3 c = sky(d);
+    float sun = max(dot(d, uSun), 0.0);
+    c += vec3(1.0, 0.92, 0.75) * (pow(sun, 600.0) * 1.5 + pow(sun, 12.0) * 0.12);
+    o = vec4(c, 1.0); return;
+  }
+  vec3 base = vCol * uTint, c;
+  if (uMode == 2) c = base;
+  else {
+    vec3 n = normalize(vNor);
+    float diff = max(dot(n, uSun), 0.0);
+    vec3 amb = mix(GROUND, TOP, n.y * 0.5 + 0.5) * 0.55;
+    c = base * (amb + vec3(1.0, 0.96, 0.88) * diff * 0.85);
+  }
+  float fog = 1.0 - exp(-pow(length(vPos - uCam) * 0.0042, 2.0));
+  c = mix(c, HORIZON, fog);
+  o = vec4(pow(c, vec3(1.0 / 1.15)), uAlpha);
+}`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const U = {};
+for (const n of ["uVP", "uM", "uMode", "uTint", "uCam", "uSun", "uAlpha", "uInvVP"]) U[n] = gl.getUniformLocation(prog, n);
+function norm(v) { const m = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / m, v[1] / m, v[2] / m]; }
+gl.uniform3fv(U.uSun, norm([0.45, 0.75, -0.35]));
+
+/* Geometry is written in Unity's left-handed frame (z forward) and flipped to GL's (z toward the viewer).
+   Geo keeps raw Unity-space vertices so a model can be stamped into a bigger mesh at any pose. */
+function Geo() { this.p = []; this.n = []; this.c = []; this.i = []; }
+Geo.prototype.vert = function (p, n, c) { this.p.push(p); this.n.push(n); this.c.push(c); return this.p.length - 1; };
+Geo.prototype.tri = function (a, b, c) { this.i.push(a, b, c); return this; };
+Geo.prototype.quad = function (a, b, c, d) { this.i.push(a, b, c, a, c, d); return this; };
+Geo.prototype.box = function (cx, cy, cz, sx, sy, sz, col) {
+  const h = [sx / 2, sy / 2, sz / 2];
+  const faces = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+    [[0, -1, 0], [0, 0, -1], [1, 0, 0]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]];
+  for (const [n, a, b] of faces) {
+    const q = [];
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+      q.push(this.vert([cx + (n[0] + a[0] * sa + b[0] * sb) * h[0], cy + (n[1] + a[1] * sa + b[1] * sb) * h[1], cz + (n[2] + a[2] * sa + b[2] * sb) * h[2]], n, col));
+    this.quad(q[0], q[1], q[2], q[3]);
+  }
+  return this;
+};
+/** A flat round lamp facing +z (dir 1) or -z (dir -1) */
+Geo.prototype.disc = function (cx, cy, cz, r, dir, col) {
+  const seg = 14, n = [0, 0, dir], c = this.vert([cx, cy, cz], n, col), ring = [];
+  for (let k = 0; k <= seg; k++) { const a = k / seg * Math.PI * 2; ring.push(this.vert([cx + Math.cos(a) * r, cy + Math.sin(a) * r, cz], n, col)); }
+  for (let k = 0; k < seg; k++) this.tri(c, ring[k], ring[k + 1]);
+  return this;
+};
+/** Ground-level quad from corners (Unity x,z) */
+Geo.prototype.flat = function (pts, y, col) { const q = pts.map((p) => this.vert([p[0], y, p[1]], [0, 1, 0], col)); return this.quad(q[0], q[1], q[2], q[3]); };
+/** Stamp another Geo in, turned by heading (deg) about y and moved to (x, y, z) */
+Geo.prototype.stamp = function (g, heading, x, y, z, recolor) {
+  const h = heading * Math.PI / 180, c = Math.cos(h), s = Math.sin(h), base = this.p.length;
+  for (let k = 0; k < g.p.length; k++) {
+    const p = g.p[k], n = g.n[k];
+    this.p.push([p[0] * c + p[2] * s + x, p[1] + y, -p[0] * s + p[2] * c + z]);
+    this.n.push([n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c]);
+    this.c.push(recolor ? recolor(g.c[k]) : g.c[k]);
+  }
+  for (const i of g.i) this.i.push(base + i);
+  return this;
+};
+function upload(g) {
+  const v = new Float32Array(g.p.length * 9);
+  for (let k = 0; k < g.p.length; k++) {
+    const p = g.p[k], n = g.n[k], c = g.c[k];
+    v.set([p[0], p[1], -p[2], n[0], n[1], -n[2], c[0], c[1], c[2]], k * 9);
+  }
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+  for (let k = 0; k < 3; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 36, k * 12); }
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(g.i), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, vb, ib, count: g.i.length };
+}
+function free(m) { if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
+
+/* ---------------- Matrices (column-major, GL frame) ---------------- */
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
+const ident = () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+function translate(x, y, z) { const m = ident(); m[12] = x; m[13] = y; m[14] = z; return m; }
+function rotX(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); }
+function rotY(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]); }
+function scale(x, y, z) { const m = ident(); m[0] = x; m[5] = y; m[10] = z; return m; }
+function perspective(fovy, aspect, n, f) { const t = 1 / Math.tan(fovy / 2); return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); }
+function lookAt(e, c, up) {
+  const z = norm([e[0] - c[0], e[1] - c[1], e[2] - c[2]]), x = norm(cross(up, z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+}
+function invert(a) {
+  const o = new Float32Array(16);
+  const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5];
+  const b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6], b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12];
+  const b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+  const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+  o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det;
+  o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+  o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det;
+  o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+  o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det;
+  o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+  o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det;
+  o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+  return o;
+}
+const G = (p) => [p[0], p[1], -p[2]];   // Unity point -> GL point
+/** Model matrix (GL) for a Unity-space pose: 3x3 rotation R (rows) and position t */
+function poseMatrix(R, t) {
+  // conjugate by the z flip: M_gl = F M_unity F
+  return new Float32Array([R[0][0], R[1][0], -R[2][0], 0, R[0][1], R[1][1], -R[2][1], 0, -R[0][2], -R[1][2], R[2][2], 0, t[0], t[1], -t[2], 1]);
+}
+const yawR = (deg) => { const h = deg * Math.PI / 180, c = Math.cos(h), s = Math.sin(h); return [[c, 0, s], [0, 1, 0], [-s, 0, c]]; };
+
+/* ---------------- Models (the same primitive cars as the Unity scene) ---------------- */
+const PAINTS = [[0.92, 0.92, 0.9], [0.62, 0.64, 0.67], [0.14, 0.14, 0.15], [0.7, 0.12, 0.12], [0.16, 0.3, 0.62], [0.2, 0.42, 0.35]];
+const ORANGE = [0.95, 0.45, 0.1], PAINT = [1, 0, 1];   // PAINT marks vertices that take the car's colour
+const HEAD = [1.0, 0.96, 0.8], TAIL = [0.62, 0.07, 0.06], CABIN = [0.15, 0.18, 0.22], TYRE = [0.08, 0.08, 0.08];
+function wheelGeo() {   // a tyre along x, radius 1, width 1, with a lighter hub so the spin shows
+  const g = new Geo(), seg = 14;
+  for (const side of [-0.5, 0.5]) {
+    const c = g.vert([side, 0, 0], [Math.sign(side), 0, 0], [0.55, 0.55, 0.58]), ring = [];
+    for (let k = 0; k <= seg; k++) { const a = k / seg * Math.PI * 2; ring.push(g.vert([side, Math.cos(a), Math.sin(a)], [Math.sign(side), 0, 0], k % 2 ? [0.1, 0.1, 0.1] : [0.16, 0.16, 0.17])); }
+    for (let k = 0; k < seg; k++) g.tri(c, ring[k], ring[k + 1]);
+  }
+  for (let k = 0; k < seg; k++) {
+    const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+    const q = [[-0.5, a0], [0.5, a0], [0.5, a1], [-0.5, a1]].map(([x, a]) => g.vert([x, Math.cos(a), Math.sin(a)], [0, Math.cos(a), Math.sin(a)], TYRE));
+    g.quad(q[0], q[1], q[2], q[3]);
+  }
+  return g;
+}
+const WHEEL = wheelGeo();
+const WHEELS = [[-0.9, -1.3], [0.9, -1.3], [-0.9, 1.3], [0.9, 1.3]];
+function carGeo({ wheels = true, tail = true } = {}) {
+  const g = new Geo().box(0, 0.55, 0, 1.8, 0.6, 4.0, PAINT).box(0, 1.05, -0.3, 1.5, 0.5, 2.0, CABIN)
+    .disc(-0.55, 0.62, 2.012, 0.17, 1, HEAD).disc(0.55, 0.62, 2.012, 0.17, 1, HEAD);
+  if (tail) g.disc(-0.6, 0.65, -2.012, 0.13, -1, TAIL).disc(0.6, 0.65, -2.012, 0.13, -1, TAIL);
+  if (wheels) for (const [x, z] of WHEELS) {
+    const w = new Geo();
+    for (let k = 0; k < WHEEL.p.length; k++) { const p = WHEEL.p[k]; w.vert([p[0] * 0.3 + x, p[1] * 0.35 + 0.35, p[2] * 0.35 + z], WHEEL.n[k], WHEEL.c[k]); }
+    w.i = WHEEL.i.slice();
+    g.stamp(w, 0, 0, 0, 0);
+  }
+  return g;
+}
+const paint = (col) => (c) => (c === PAINT ? col : c);
+const CAR = carGeo();
+const flyerMeshes = PAINTS.map((col) => upload(new Geo().stamp(CAR, 0, 0, 0, 0, paint(col))));
+const agentBody = upload(new Geo().stamp(carGeo({ wheels: false, tail: false }), 0, 0, 0, 0, paint(ORANGE)));
+const agentTail = upload(new Geo().disc(-0.6, 0.65, -2.012, 0.13, -1, [1, 1, 1]).disc(0.6, 0.65, -2.012, 0.13, -1, [1, 1, 1]));
+const wheelMesh = upload(WHEEL);
+const shadowMesh = upload(new Geo().flat([[-1.1, -2.3], [1.1, -2.3], [1.1, 2.3], [-1.1, 2.3]], 0, [0, 0, 0]));
+const marker = (() => {   // the route points it steers by: little diamonds
+  const g = new Geo(), r = 0.35, Pt = [[0, r * 1.6, 0], [0, -r * 1.6, 0], [r, 0, 0], [-r, 0, 0], [0, 0, r], [0, 0, -r]];
+  const v = Pt.map((p) => g.vert(p, norm(p), [1, 1, 1]));
+  for (const [a, c] of [[2, 4], [4, 3], [3, 5], [5, 2]]) { g.tri(v[0], v[a], v[c]); g.tri(v[1], v[c], v[a]); }
+  return upload(g);
+})();
+const skyTri = (() => { const g = new Geo(); g.vert([-1, -1, 0], [0, 0, 0], [0, 0, 0]); g.vert([3, -1, 0], [0, 0, 0], [0, 0, 0]); g.vert([-1, 3, 0], [0, 0, 0], [0, 0, 0]); g.tri(0, 1, 2); g.p.forEach((p) => (p[2] = -p[2])); return upload(g); })();
+
+/* ---------------- The lot, rebuilt for every new one ---------------- */
+const scene = {};
+let ox = 0, oz = 0;   // lot space -> world: the lot sits centred on the origin
+const W3 = (x, z, y = 0) => [x - ox, y, z - oz];
+function buildLot() {
+  for (const k of Object.keys(scene)) free(scene[k]);
+  const w = car.world;
+  ox = w.width / 2; oz = w.height / 2;
+  const rng = mulberry(lotNo * 7919 + 13);
+  // grass, with a few trees round the edge
+  const ground = new Geo().flat([[-260, -260], [260, -260], [260, 260], [-260, 260]], -0.03, [0.42, 0.56, 0.3]);
+  const R = Math.hypot(ox, oz) + 8;
+  for (let k = 0; k < 46; k++) {
+    const a = rng() * Math.PI * 2, r = R + 2 + rng() * 26, x = Math.cos(a) * r, z = Math.sin(a) * r, s = 0.8 + rng() * 0.6;
+    ground.box(x, 0.7 * s, z, 0.35 * s, 1.4 * s, 0.35 * s, [0.36, 0.26, 0.18]);
+    const seg = 8, base = ground.vert([x, 5.4 * s, z], [0, 1, 0], [0.2, 0.36, 0.22]), ring = [];
+    for (let j = 0; j <= seg; j++) { const b = j / seg * Math.PI * 2; ring.push(ground.vert([x + Math.cos(b) * 1.7 * s, 1.2 * s, z + Math.sin(b) * 1.7 * s], norm([Math.cos(b), 0.6, Math.sin(b)]), j % 2 ? [0.18, 0.33, 0.2] : [0.22, 0.4, 0.25])); }
+    for (let j = 0; j < seg; j++) ground.tri(base, ring[j], ring[j + 1]);
+  }
+  scene.ground = upload(ground);
+  // asphalt, curbs and paint
+  const m = 0.6;
+  scene.asphalt = upload(new Geo().flat([W3(-m, -m), W3(w.width + m, -m), W3(w.width + m, w.height + m), W3(-m, w.height + m)].map((p) => [p[0], p[2]]), 0, [0.25, 0.25, 0.27]));
+  const curbs = new Geo();
+  for (const b of w.walls) curbs.box(b.c[0] - ox, 0.125, b.c[1] - oz, b.hx * 2, 0.25, b.hz * 2, [0.75, 0.74, 0.7]);
+  scene.curbs = upload(curbs);
+  const lines = new Geo(), A = w.aisle, L = P.SpotDepth, sw = w.spotWidth, hw = 0.06, WHITE = [0.95, 0.95, 0.92];
+  const strip = (x0, z0, x1, z1) => lines.flat([W3(x0, z0), W3(x1, z0), W3(x1, z1), W3(x0, z1)].map((p) => [p[0], p[2]]), 0, WHITE);
+  for (let b = 0; b < w.bays; b++) {
+    const z0 = A + b * (A + 2 * L);
+    for (let k = 0; k <= w.cols; k++) { const x = A + k * sw; strip(x - hw, z0, x + hw, z0 + 2 * L); }
+    strip(A, z0 + L - hw, A + w.cols * sw, z0 + L + hw);
+  }
+  scene.lines = upload(lines);
+  const s = targetSpot(w), tb = { c: s.center, hx: sw / 2 - 0.2, hz: L / 2 - 0.2 };
+  scene.target = upload(new Geo().flat([[-tb.hx, -tb.hz], [tb.hx, -tb.hz], [tb.hx, tb.hz], [-tb.hx, tb.hz]].map(([a, c]) => [s.center[0] + a - ox, s.center[1] + c - oz]), 0, [0.3, 0.85, 0.45]));
+  rebuildParked();
+}
+/** All the cars still on the ground, in one mesh (rebuilt when the maniac launches one) */
+function rebuildParked() {
+  free(scene.parked); free(scene.shadows);
+  const w = car.world, g = new Geo(), sh = new Geo();
+  w.parked.forEach((b, i) => {
+    if (w.gone[i]) return;
+    const col = PAINTS[(w.parkedSpot[i] * 7 + lotNo * 3) % PAINTS.length];
+    g.stamp(CAR, b.angle, b.c[0] - ox, 0, b.c[1] - oz, paint(col));
+    sh.stamp(SHADOW, b.angle, b.c[0] - ox, 0.008, b.c[1] - oz);
+  });
+  scene.parked = upload(g); scene.shadows = upload(sh);
+}
+const SHADOW = new Geo().flat([[-1.1, -2.3], [1.1, -2.3], [1.1, 2.3], [-1.1, 2.3]], 0, [0, 0, 0]);
+function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/* ---------------- Flying cars (the maniac's wedge) ---------------- */
+const flying = [];
+let dirtyParked = false;
+function onLaunch(i, v, spin) {
+  const w = car.world, b = w.parked[i];
+  flying.push({ mesh: flyerMeshes[(w.parkedSpot[i] * 7 + lotNo * 3) % PAINTS.length],
+    p: [b.c[0], 0, b.c[1]], v: v.slice(), q: quatYaw(b.angle), spin: spin.slice(), t: 0 });
+  dirtyParked = true;
+}
+const quatYaw = (deg) => { const h = deg * Math.PI / 360; return [0, Math.sin(h), 0, Math.cos(h)]; };
+function quatMul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; }
+function quatAxis(ax, ang) { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; }
+function quatR(q) {
+  const [x, y, z, w] = q;
+  return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
+}
+const GRAVITY = 9.81, FLIGHT = 2.5, SHRINK = 0.5;
+function updateFlying(dt) {
+  for (let k = flying.length - 1; k >= 0; k--) {
+    const f = flying[k];
+    for (let j = 0; j < 3; j++) f.p[j] += f.v[j] * dt;
+    f.v[1] -= GRAVITY * dt;
+    if (f.p[1] < 0 && f.v[1] < 0) { f.p[1] = 0; f.v[1] *= -0.35; f.v[0] *= 0.6; f.v[2] *= 0.6; f.spin = f.spin.map((s) => s * 0.5); }
+    const ang = Math.hypot(f.spin[0], f.spin[1], f.spin[2]);
+    if (ang > 0) f.q = quatMul(quatAxis(f.spin.map((s) => s / ang), ang * dt * Math.PI / 180), f.q);
+    f.t += dt;
+    if (f.t > FLIGHT + SHRINK) flying.splice(k, 1);
+  }
+}
+
+/* ---------------- Camera ---------------- */
+const CAMS = ["Above", "Chase", "Orbit"];
+let camMode = 0, snapCamera = true, camPos = [0, 30, 30], camLook = [0, 0, 0], orbitAngle = 0, showEyes = false;
+function carPose(alpha) {
+  const p = car.pos, q = prev.pos;
+  return { pos: [q[0] + (p[0] - q[0]) * alpha, q[1] + (p[1] - q[1]) * alpha], heading: prev.heading + (car.heading - prev.heading) * alpha, steer: prev.steer + (car.steer - prev.steer) * alpha };
+}
+function updateCamera(pose, dt) {
+  const w = car.world, aspect = canvas.width / canvas.height, fov = 50 * Math.PI / 180;
+  const f = [Math.sin(pose.heading * Math.PI / 180), Math.cos(pose.heading * Math.PI / 180)];
+  const c = [pose.pos[0] + f[0] * P.AxleToCentre - ox, pose.pos[1] + f[1] * P.AxleToCentre - oz];
+  let want, look, sharp;
+  if (camMode === 0) {
+    const size = Math.max(w.height * 1.02, w.width * 1.04 / aspect) + 4, dist = size * 0.5 / Math.tan(fov / 2) * 0.95, pitch = 60 * Math.PI / 180;
+    want = G([0, Math.sin(pitch) * dist, -Math.cos(pitch) * dist - 2]); look = G([0, 0, 1.5]); sharp = 2.5;
+  } else if (camMode === 1) {
+    want = G([c[0] - f[0] * 9, 5.2, c[1] - f[1] * 9]); look = G([c[0] + f[0] * 3, 0.8, c[1] + f[1] * 3]); sharp = 4;
+  } else {
+    orbitAngle += dt * 0.12;
+    const r = Math.max(w.width, w.height) * 0.75 + 8;
+    want = G([Math.sin(orbitAngle) * r, r * 0.55, Math.cos(orbitAngle) * r]); look = G([0, 0, 0]); sharp = 3;
+  }
+  if (snapCamera) { camPos = want.slice(); camLook = look.slice(); snapCamera = false; }
+  const k = 1 - Math.exp(-sharp * dt), kl = 1 - Math.exp(-sharp * 1.6 * dt);
+  for (let i = 0; i < 3; i++) { camPos[i] += (want[i] - camPos[i]) * k; camLook[i] += (look[i] - camLook[i]) * kl; }
+  if (camPos[1] < 1.2) camPos[1] = 1.2;
+}
+
+/* ---------------- Drawing ---------------- */
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+function draw(m, M, mode, tint, alpha = 1) {
+  if (!m) return;
+  gl.uniformMatrix4fv(U.uM, false, M); gl.uniform1i(U.uMode, mode);
+  gl.uniform3fv(U.uTint, tint); gl.uniform1f(U.uAlpha, alpha);
+  gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+}
+const ONE = [1, 1, 1], I4 = ident();
+let rayMesh = null;
+function render(alpha, dt) {
+  resize();
+  if (dirtyParked) { rebuildParked(); dirtyParked = false; }
+  const pose = carPose(alpha);
+  updateCamera(pose, dt);
+  const Pm = perspective(50 * Math.PI / 180, canvas.width / canvas.height, 0.3, 1200);
+  const VP = mul(Pm, lookAt(camPos, camLook, [0, 1, 0]));
+  gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniformMatrix4fv(U.uInvVP, false, invert(VP)); gl.uniform3fv(U.uCam, camPos);
+
+  gl.clearColor(0.8, 0.87, 0.93, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.depthMask(false); draw(skyTri, I4, 3, ONE); gl.depthMask(true);
+
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(3, 3); draw(scene.ground, I4, 0, ONE);
+  gl.polygonOffset(2, 2); draw(scene.asphalt, I4, 0, ONE);
+  gl.polygonOffset(1, 1); draw(scene.lines, I4, 2, [0.92, 0.92, 0.9]);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  draw(scene.curbs, I4, 0, ONE);
+
+  // the target space, gently pulsing (and flashing when it parks)
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
+  const won = pause > 0 && (car.outcome === "Clean park" || car.outcome === "Partial park");
+  const pulse = won ? 0.55 + 0.3 * Math.sin(performance.now() / 90) : 0.42 + 0.12 * Math.sin(performance.now() / 420);
+  draw(scene.target, I4, 2, ONE, pulse);
+  gl.polygonOffset(-2, -2);
+  draw(scene.shadows, I4, 2, ONE, 0.3);
+  const h = pose.heading, fwd = [Math.sin(h * Math.PI / 180), Math.cos(h * Math.PI / 180)];
+  const cpos = [pose.pos[0] + fwd[0] * P.AxleToCentre - ox, 0, pose.pos[1] + fwd[1] * P.AxleToCentre - oz];
+  const carM = poseMatrix(yawR(h), cpos);
+  draw(shadowMesh, mul(carM, translate(0, 0.012, 0)), 2, ONE, 0.32);
+  for (const f of flying) {
+    const s = Math.max(0, 1 - Math.max(0, f.t - FLIGHT) / SHRINK) * Math.min(1, 1.2 - Math.min(1.2, f.p[1] / 12));
+    draw(shadowMesh, mul(poseMatrix(yawR(0), [f.p[0] - ox, 0.012, f.p[2] - oz]), scale(s, 1, s)), 2, ONE, 0.25 * s);
+  }
+  gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND);
+
+  draw(scene.parked, I4, 0, ONE);
+  for (const f of flying) {
+    const s = Math.max(0.001, 1 - Math.max(0, f.t - FLIGHT) / SHRINK);
+    draw(f.mesh, mul(poseMatrix(quatR(f.q), [f.p[0] - ox, f.p[1], f.p[2] - oz]), scale(s, s, s)), 0, ONE);
+  }
+
+  // the agent's car
+  draw(agentBody, carM, 0, ONE);
+  const braking = pause <= 0 && ((act[1] < -0.05 && car.speed > 0.3) || (act[1] > 0.05 && car.speed < -0.3));
+  const reversing = pause <= 0 && car.speed < -0.2;
+  draw(agentTail, carM, 2, braking ? [1.0, 0.16, 0.1] : reversing ? [1, 0.95, 0.9] : [0.45, 0.06, 0.05]);
+  for (const [x, z] of WHEELS) {
+    let M = mul(carM, translate(x, 0.35, -z));
+    if (z > 0) M = mul(M, rotY(-pose.steer * P.MaxSteerAngle * Math.PI / 180));
+    M = mul(M, rotX(-wheelSpin));
+    draw(wheelMesh, mul(M, scale(0.3, 0.35, 0.35)), 0, ONE);
+  }
+
+  // what it sees: the rays (orange where they hit something) and the route points it steers by
+  if (showEyes && pause <= 0 && rays.length) {
+    const c = centreOf(car), g = new Geo();
+    for (const [x, z, hit] of rays) {
+      const d = [x - c[0], z - c[1]], len = Math.hypot(d[0], d[1]) || 1, n = [-d[1] / len * 0.05, d[0] / len * 0.05];
+      g.flat([[c[0] + n[0] - ox, c[1] + n[1] - oz], [x + n[0] - ox, z + n[1] - oz], [x - n[0] - ox, z - n[1] - oz], [c[0] - n[0] - ox, c[1] - n[1] - oz]], 0.35, hit ? [1, 0.55, 0.15] : [1, 1, 1]);
+    }
+    free(rayMesh); rayMesh = upload(g);
+    gl.enable(gl.BLEND); gl.depthMask(false);
+    draw(rayMesh, I4, 2, ONE, 0.75);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+    const r = route(car.world, c, car.heading), spin = performance.now() / 600, pul = 0.85 + 0.15 * Math.sin(performance.now() / 180);
+    for (const p of [r.w1, r.w2]) draw(marker, mul(translate(p[0] - ox, 0.9, -(p[1] - oz)), rotY(spin)), 2, [pul, 0.8 * pul, 0.15]);
+  }
+}
+
+/* ---------------- Gauge ---------------- */
+let gaugeTimer = 0;
+function updateGauge(dt) {
+  gaugeTimer -= dt; if (gaugeTimer > 0) return; gaugeTimer = 0.08;
+  $("kmh").textContent = Math.round(Math.abs(car.speed) * 3.6);
+  const bar = (el, v, brake) => { el.style.left = v >= 0 ? "50%" : `${50 + v * 50}%`; el.style.width = `${Math.abs(v) * 50}%`; el.classList.toggle("brake", !!brake); };
+  const live = pause <= 0;
+  bar($("steerbar"), live ? Math.max(-1, Math.min(1, car.steer)) : 0);
+  const pedal = live ? Math.max(-1, Math.min(1, act[1])) : 0;
+  bar($("pedalbar"), pedal, pedal < 0);
+}
+
+/* ---------------- Controls and loop ---------------- */
+function setDriver(d) {
+  if (!DRIVERS[d]) return;
+  const changed = d !== driver;
+  driver = d;
+  for (const b of document.querySelectorAll("[data-driver]")) b.setAttribute("aria-pressed", String(b.dataset.driver === d));
+  if (changed) { parked = 0; failed = 0; launchedTotal = 0; newLot(); }
+}
+for (const b of document.querySelectorAll("[data-driver]")) b.addEventListener("click", () => setDriver(b.dataset.driver));
+$("new").addEventListener("click", newLot);
+$("lot").addEventListener("click", (e) => { lotIndex = (lotIndex + 1) % LOTS.length; e.currentTarget.textContent = `Lot: ${LOTS[lotIndex][0]}`; newLot(); });
+$("cam").addEventListener("click", (e) => { camMode = (camMode + 1) % CAMS.length; e.currentTarget.textContent = `Camera: ${CAMS[camMode]}`; snapCamera = true; });
+$("eyes").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.code === "KeyN") newLot();
+  if (e.code === "KeyL") $("lot").click();
+  if (e.code === "KeyC") $("cam").click();
+  if (e.code === "KeyE") $("eyes").click();
+  if (e.code === "Digit1") setDriver("student");
+  if (e.code === "Digit2") setDriver("careful");
+  if (e.code === "Digit3") setDriver("maniac");
+});
+
+$("lot").textContent = `Lot: ${LOTS[lotIndex][0]}`;
+for (const b of document.querySelectorAll("[data-driver]")) b.setAttribute("aria-pressed", String(b.dataset.driver === driver));
+newLot();
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now; acc += dt;
+  while (acc >= P.Dt) { tick(); acc -= P.Dt; }
+  updateFlying(dt);
+  render(acc / P.Dt, dt);
+  updateGauge(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 12000);
+</script>
+</body>
+</html>

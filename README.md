@@ -26,7 +26,9 @@ In the room, Shatter is sealed in a snowglobe, and the other three stand on thei
 - **Biplane**: a trained pilot flying an endless course of rings over patchwork farmland, with the scenery in soft focus. `games-src/biplane/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/biplane/src/core.js` is `BiplaneFlight.cs` + `RingCourse.cs` + the agent's observations in JavaScript (the same as `sim/biplane/biplane_core.js` in `unity_ml-agents_exhibits`), and `node games-src/biplane/test.js public/games/biplane/index.html` flies the baked brain through 200 one-minute courses to check the copy
 - **Line Follower**: a trained rover that follows black tape on a white floor using only a 64 x 48 grey camera picture; you can draw your own tape or pick a shape. `games-src/line-follower/build.py` bakes the trained `.onnx` (as int8, one scale per row) into one page; `games-src/line-follower/src/core.js` is `LineTrack.cs` + `LineFollowerAgent.cs` + its camera in JavaScript (the same as `sim/line_follower/line_core.js` in `unity_ml-agents_exhibits`), and `node games-src/line-follower/test.js public/games/line-follower/index.html` drives the baked brain round 20 of the hardest loops and each shape to check the copy
 
-**In the AI Playground's archive**, still in training: **Parking Lot**.
+On the AI Playground's floor plinths:
+- **Parking Lot**: a trained driver that finds its green space in a procedural car park and parks in it, nose in or tail in, reversing and three-point turning when it has to. Three drivers to pick from: Student (an early checkpoint that bumps things), Careful (the finished one) and Maniac (trained with bumps free; its front is a ramp that flings parked cars into the air). `games-src/parking-lot/build.py` bakes the three trained `.onnx` files (as int8, one scale per row) into one page; `games-src/parking-lot/src/core.js` is `ParkingWorld.cs` + `ParkingAgent.cs` in JavaScript, and `node games-src/parking-lot/test.js public/games/parking-lot/index.html` drives each baked brain through 300 of the fullest lots to check the copy (Careful parks ~96%, as in training)
+- **Maze**: a trained agent that finds its way out of a new maze every time with no breadcrumbs (16 rays, a compass and its own memory of where it has been), after the 2019 `unity_00_10_ml-agents_maze_solver`. You can move walls and the gem, and Teacher shows the hidden distance it was paid against in training. `games-src/maze/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/maze/src/core.js` is `MazeWorld.cs` + `MazeAgent.cs` in JavaScript (the same as `sim/maze/maze_core.js` in `unity_ml-agents_exhibits`, plus the brain), and `node games-src/maze/test.js public/games/maze/index.html` runs the baked brain through 100 mazes of each size to check the copy
 
 Gallery 03 (Web Projects) is being installed.
 
@@ -78,7 +80,7 @@ Everything is in `lib/museum.ts`:
 6. **Archive it:** put a work's id in a gallery's `archive` array to keep it in that gallery's archive (`/galleries/<slug>/archive`). The archive lists the gallery's works on view first, then these. Mark a work in progress `wrapped: true` and it shows as a brown-paper parcel with no picture.
 7. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 330 canvas; its archive takes the top 40).
 
-A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work, and `/galleries/ai-playground/archive#parking-lot` pulls that work from the archive's rack. The first gallery is also the home page.
+A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work, and `/galleries/ai-playground/archive#doom-clone` opens that work's framed preview in the archive (an archived work is pulled from the rack). The first gallery is also the home page.
 
 ## Tests
 
