@@ -260,6 +260,9 @@ svg text {
   font-family: var(--font);
   color: var(--ink);
   overflow-wrap: anywhere;
+  /* a hair off the wall: lying exactly in the wall's plane, a label could be sorted behind the
+     wall's spotlight glow when the painting beside it lifted forward on hover */
+  transform: translateZ(1px);
   transition: opacity 0.4s, border-color 0.2s;
 }
 
@@ -382,7 +385,9 @@ button.tag:focus-visible {
   cursor: pointer;
 }
 
-.ped[data-i]:hover {
+/* lit together with its snowglobe (lib/room.ts adds .hot to both) */
+.ped[data-i]:hover,
+.ped[data-i].hot {
   background: #fff;
 }
 
@@ -413,7 +418,8 @@ button.tag:focus-visible {
   transition: fill 0.2s;
 }
 
-.globe:hover .glass {
+.globe:hover .glass,
+.globe.hot .glass {
   fill: rgba(255, 255, 255, 0.92);
 }
 

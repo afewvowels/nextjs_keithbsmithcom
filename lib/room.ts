@@ -435,6 +435,19 @@ export function createRoom(o: RoomOptions): RoomHandle {
       open(Number(t.dataset.i));
     }
   };
+  /* A plinth and the snowglobe on it are one work: hovering either lights up both (.hot) */
+  let hotSlot = -1;
+  const setHot = (i: number) => {
+    if (i === hotSlot) return;
+    room.querySelectorAll(".ped.hot, .globe.hot").forEach((el) => el.classList.remove("hot"));
+    hotSlot = i;
+    if (i >= 0) room.querySelectorAll(`.ped[data-i="${i}"], .globe[data-i="${i}"]`).forEach((el) => el.classList.add("hot"));
+  };
+  const onRoomOver = (e: PointerEvent) => {
+    const slot = (e.target as HTMLElement).closest<HTMLElement>(".ped[data-i], .globe[data-i]");
+    setHot(slot ? Number(slot.dataset.i) : -1);
+  };
+  const onRoomLeave = () => setHot(-1);
   const onSceneClick = (e: MouseEvent) => {
     if (focus >= 0 && !(e.target as HTMLElement).closest("[data-i]")) close();
   };
@@ -465,6 +478,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   room.addEventListener("click", onRoomClick);
   room.addEventListener("keydown", onRoomKey);
+  room.addEventListener("pointerover", onRoomOver);
+  room.addEventListener("pointerleave", onRoomLeave);
   scene.addEventListener("click", onSceneClick);
   window.addEventListener("pointermove", onPointer);
   window.addEventListener("resize", onResize);
@@ -486,6 +501,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
       timers.forEach((t) => window.clearTimeout(t));
       room.removeEventListener("click", onRoomClick);
       room.removeEventListener("keydown", onRoomKey);
+      room.removeEventListener("pointerover", onRoomOver);
+      room.removeEventListener("pointerleave", onRoomLeave);
       scene.removeEventListener("click", onSceneClick);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("resize", onResize);

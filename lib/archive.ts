@@ -99,6 +99,22 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     return box(t, h, d, it ? "pk" : "pk blank", { attr: "data-rack", front: "spine", frontInner: spine, sideInner: side });
   }
 
+  /* The room always carries a 3D camera transform, and arrives with a short step forward (first
+     build) or a hair's nudge (rebuilds). Built with no transform and nothing moving, browsers on
+     the Mac could paint the first frame flat (just the back wall, the side walls edge-on) until
+     the mouse moved the vanishing point. The move makes them composite the room in 3D. */
+  let first = true;
+  function settle(stepIn: boolean) {
+    const from = stepIn && !reduceMotion ? -W * 0.06 : -0.5;
+    room.style.transition = "none";
+    room.style.transform = `translateZ(${px(from)})`;
+    void room.offsetWidth;
+    requestAnimationFrame(() => {
+      room.style.transition = stepIn && !reduceMotion ? "" : "none";
+      room.style.transform = "translateZ(0px)";
+    });
+  }
+
   function build() {
     W = window.innerWidth;
     H = window.innerHeight;
@@ -234,6 +250,8 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
       face("ceil", W, Dc, `translateY(${px(yc)}) translateZ(${px((E - D) / 2)}) rotateX(-90deg)`, grid + fixtures, "", ao(["left", "right", "bottom"], s * 0.7)) +
       pile;
     mark();
+    settle(first);
+    first = false;
 
     /* With no door, the title sits midway between the ceiling and the top of the rack as you
        see it: measure the rack's projected top against the back wall (flat and face-on) */
@@ -335,6 +353,7 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
       out = -1;
       peek = -1;
       mark();
+      room.style.transition = "";
       room.style.transform = `translateZ(${px(W * 0.5)})`;
       timers.push(window.setTimeout(() => fade.classList.add("on"), reduceMotion ? 0 : 650));
       timers.push(window.setTimeout(done, reduceMotion ? 50 : 1000));
