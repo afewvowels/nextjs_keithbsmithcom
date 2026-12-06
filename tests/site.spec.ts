@@ -375,7 +375,7 @@ test("the archive's racks list the works on view, then the archived ones", async
   await expect(panel(page)).toHaveClass(/open/);
   await expect(panel(page).locator("h3")).toHaveText(["On view in Gallery 04", "Archived works"]);
   await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(8);
-  await expect(panel(page).getByText("Nothing archived yet.")).toBeVisible();
+  await expect(panel(page).getByText("Nothing archived yet.", { exact: true })).toBeVisible();
 
   /* picking one shows it framed and switches the panel to it */
   await panel(page).getByRole("button", { name: /Parking Lot/ }).click();

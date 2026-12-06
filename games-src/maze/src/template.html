@@ -50,7 +50,7 @@
 </style>
 </head>
 <body>
-<canvas id="maze" tabindex="0" aria-label="Seen from above: a small green cube, driven by a trained agent, finding its way through a maze to a gold gem, leaving a blue trail where it has been"></canvas>
+<canvas id="maze" tabindex="0" aria-label="Seen from above: a small green cube, driven by a trained agent, finding its way through a maze to a gold gem, leaving a blue trail where it has been, with blue dashes to the next opening it plans to try"></canvas>
 <div class="ui top">
   <div class="plaque"><b>Maze</b><span id="status" aria-live="polite"></span></div>
   <div class="plaque" id="score"></div>
@@ -66,7 +66,7 @@
   <div class="row"><span>right</span><div class="p"><i id="t2"></i></div></div>
   <div class="h">How sure it is of each choice, ten times a second.</div>
 </div>
-<p class="ui hint" id="hint">No breadcrumbs: it sees 16 rays, a compass to the gem and its own memory of where it has been. Press Edit to move walls or the gem.</p>
+<p class="ui hint" id="hint">No breadcrumbs: it sees 16 rays, a compass to the gem and its own memory of where it has been. The blue dashes lead to the opening it remembers but hasn&rsquo;t tried. Press Edit to move walls or the gem.</p>
 <nav class="ui bar" id="bar" aria-label="Exhibit controls">
   <button id="new">New maze</button>
   <button id="size">Size: 10 × 10</button>
@@ -141,6 +141,27 @@ function shortestRoute(from) {
     c = next;
   }
   return pts;
+}
+
+/** The way it would go to an opening it hasn't tried: through cells it has been in (for drawing the frontier). */
+function knownPath(to) {
+  const n = world.size, from = world.cell, parent = new Int32Array(n * n).fill(-2), q = [from];
+  parent[from] = -1;
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h];
+    if (c === to) break;
+    const cx = c % n, cy = (c / n) | 0;
+    for (const d of DIRS) if (world.open[c] & d[0]) {
+      const nc = (cy + d[2]) * n + cx + d[1];
+      if (parent[nc] !== -2) continue;
+      parent[nc] = c;
+      if (world.visits[nc] > 0 || nc === to) q.push(nc);
+    }
+  }
+  if (parent[to] === -2) return null;
+  const pts = [];
+  for (let c = to; c !== -1; c = parent[c]) pts.push(c);
+  return pts.reverse();
 }
 
 /* ---------------- Exploring (as MazeAgent.cs, but with three times the time) ---------------- */
@@ -232,6 +253,23 @@ function render(now) {
       ctx.lineWidth = g ? 2 : 1;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(sx(world.x + Math.sin(a) * d), sy(world.y + Math.cos(a) * d)); ctx.stroke();
       if (!g && d < P.rayRange) { ctx.fillStyle = "rgba(47, 124, 246, 0.7)"; ctx.fillRect(sx(world.x + Math.sin(a) * d) - 1.5, sy(world.y + Math.cos(a) * d) - 1.5, 3, 3); }
+    }
+    // the frontier compass: the way to the best opening it hasn't been through, from its own memory
+    const fr = world.frontier();
+    if (fr) {
+      const path = knownPath(fr.target);
+      if (path && path.length > 1) {
+        ctx.beginPath(); ctx.moveTo(ax, ay);
+        path.slice(1).forEach((c) => ctx.lineTo(sx((c % n) + 0.5), sy(((c / n) | 0) + 0.5)));
+        ctx.strokeStyle = "rgba(47, 124, 246, 0.85)"; ctx.lineWidth = Math.max(1.5, cell * 0.045);
+        ctx.setLineDash([cell * 0.1, cell * 0.1]); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(); ctx.setLineDash([]);
+      }
+      const tx = sx((fr.target % n) + 0.5), ty = sy(((fr.target / n) | 0) + 0.5);
+      const pulse = reduceMotion ? 1 : 1 + 0.12 * Math.sin(now / 250);
+      ctx.strokeStyle = "rgba(47, 124, 246, 0.95)"; ctx.lineWidth = Math.max(1.5, cell * 0.05);
+      ctx.beginPath(); ctx.arc(tx, ty, cell * 0.22 * pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(47, 124, 246, 0.95)"; ctx.font = `bold ${Math.round(cell * 0.26)}px Helvetica Neue, Helvetica, Arial, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", tx, ty + 1); ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     }
     const ca = Math.atan2(gx - world.x, gy - world.y), rr = cell * 0.42;
     ctx.save(); ctx.translate(ax, ay); ctx.rotate(ca);

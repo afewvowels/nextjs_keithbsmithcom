@@ -5,6 +5,10 @@
 // Keep the two in step. Everything is in cell units: cell (i, j) spans x in [i, i+1], y in [j, j+1],
 // x is east, y is north. Heading 0 faces north (+y), positive turns right (clockwise from above),
 // so forward = (sin h, cos h). In Unity, x -> x and y -> z, and the heading is the Y rotation.
+// Maze: reference copy of the world, observations and rewards in MazeWorld.cs / MazeAgent.cs.
+// Keep the two in step. Everything is in cell units: cell (i, j) spans x in [i, i+1], y in [j, j+1],
+// x is east, y is north. Heading 0 faces north (+y), positive turns right (clockwise from above),
+// so forward = (sin h, cos h). In Unity, x -> x and y -> z, and the heading is the Y rotation.
 'use strict';
 
 const N = 1, E = 2, S = 4, W = 8;
@@ -29,9 +33,11 @@ const P = {
   shaping: 1.0,        // total paid for closing the whole maze distance (hidden teacher, training only)
   timePenalty: 0.5,    // total cost of using the whole time limit
   contactPenalty: 0.05,// per second touching a wall
-  revisitPenalty: 0.02, // per extra visit, entering a cell for the 4th time or more (no laps)
+  revisitPenalty: 0.015, // entering a cell for the 4th time or more (no laps); flat, so moving on is never dearer than...
+  stillPenalty: 0.06,   // ...standing still: per second with no forward or back
+  frontierGoalWeight: 0.5, // the frontier compass prefers openings nearer the goal: path + this x straight-line distance
 };
-const OBS_SIZE = P.rays * 2 + 3 + P.patch * P.patch + 2 + 2; // 64
+const OBS_SIZE = P.rays * 2 + 3 + P.patch * P.patch + 2 + 2 + 3; // 67
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -211,7 +217,36 @@ class MazeWorld {
   goalCentre() { const n = this.size; return [(this.goal % n) + 0.5, ((this.goal / n) | 0) + 0.5]; }
   atGoal() { const [gx, gy] = this.goalCentre(); return Math.hypot(gx - this.x, gy - this.y) < P.goalRadius; }
 
-  // ---------- observations (64) ----------
+  // ---------- the frontier: its own map of where it hasn't been ----------
+  // From the cells it has visited it knows their open sides, and so the openings it never went through.
+  // frontier() finds the best of those (fewest steps through cells it knows, plus frontierGoalWeight x
+  // the straight-line distance from there to the goal) and the first cell to head for on the way.
+  // Returns { target, next, steps } or null once there is nowhere new to go.
+  frontier() {
+    const n = this.size, from = this.cell;
+    const d = new Int32Array(n * n).fill(-1), parent = new Int32Array(n * n).fill(-1), q = [from];
+    d[from] = 0;
+    const [gx, gy] = this.goalCentre();
+    let best = -1, bestScore = Infinity;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h], cx = c % n, cy = (c / n) | 0;
+      for (const dir of DIRS) {
+        if (!(this.open[c] & dir[0])) continue;
+        const nc = (cy + dir[2]) * n + cx + dir[1];
+        if (d[nc] >= 0) continue;
+        d[nc] = d[c] + 1; parent[nc] = c;
+        if (this.visits[nc] > 0) { q.push(nc); continue; }
+        const score = d[nc] + P.frontierGoalWeight * Math.hypot((nc % n) + 0.5 - gx, ((nc / n) | 0) + 0.5 - gy);
+        if (score < bestScore) { bestScore = score; best = nc; }
+      }
+    }
+    if (best < 0) return null;
+    let next = best;
+    while (parent[next] !== from) next = parent[next];
+    return { target: best, next, steps: d[best] };
+  }
+
+  // ---------- observations (67) ----------
   observe(useCompass = true) {
     const o = [], n = this.size;
     // 1. rays all round, starting straight ahead, clockwise: wall distance 0..1 and goal seen 0/1 (32)
@@ -242,6 +277,13 @@ class MazeWorld {
     // 5. where it is inside its cell, in the same frame, -0.5..0.5 (2)
     const fx = this.x - ccx - 0.5, fy = this.y - ccy - 0.5;
     o.push(fx * right[0] + fy * right[1], fx * fwd[0] + fy * fwd[1]);
+    // 6. frontier compass: which way to head for the best opening it hasn't been through yet, in its own
+    //    frame, and how many cells away; (0, 0, -1) once there is nowhere new left (3)
+    const fr = this.frontier();
+    if (fr) {
+      const wx2 = (fr.next % n) + 0.5 - this.x, wy2 = ((fr.next / n) | 0) + 0.5 - this.y, l2 = Math.hypot(wx2, wy2) || 1e-6;
+      o.push((wx2 * c - wy2 * s) / l2, (wx2 * s + wy2 * c) / l2, Math.min(1, fr.steps / (2 * n)));
+    } else o.push(0, 0, -1);
     return o;
   }
 
@@ -262,7 +304,8 @@ function runEpisode(world, size, policy, opts = {}) {
     steps++; t += P.dt;
     reward -= P.timePenalty * P.dt / limit;
     if (touching) { reward -= P.contactPenalty * P.dt; contacts++; }
-    if (world.entered) { const v = world.visits[world.cell]; if (v >= 4) reward -= P.revisitPenalty * (Math.min(v, 12) - 3); }
+    if (world.entered && world.visits[world.cell] >= 4) reward -= P.revisitPenalty;
+    if (action[0] === 0) reward -= P.stillPenalty * P.dt;
     const d = world.dist[world.cell];
     reward += shaping * (prevD - d) / startD;
     prevD = d;
@@ -301,14 +344,14 @@ function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 function bitCount(v) { let c = 0; while (v) { c += v & 1; v >>= 1; } return c; }
 
 // ---------------------------------------------------------------- the brain
-// ML-Agents PPO policy: 64 observations -> 256 -> 256 (swish) -> two branches of 3 logits
+// ML-Agents PPO policy: 67 observations -> 256 -> 256 (swish) -> two branches of 3 logits
 // (move: stay / forward / back, turn: none / left / right). Unity's default inference samples each
 // branch from its softmax; always taking the top choice gets it stuck repeating itself, so the page
 // samples too. Weights come as one flat Float32Array in the order build.py writes them.
 function makeBrain(w) {
   let o = 0;
   const take = (n) => { const a = w.subarray(o, o + n); o += n; return a; };
-  const W0 = take(256 * 64), b0 = take(256), W2 = take(256 * 256), b2 = take(256);
+  const W0 = take(256 * 67), b0 = take(256), W2 = take(256 * 256), b2 = take(256);
   const B0 = take(3 * 256), c0 = take(3), B1 = take(3 * 256), c1 = take(3);
   if (o !== w.length) throw new Error(`brain: expected ${o} weights, got ${w.length}`);
   const h1 = new Float32Array(256), h2 = new Float32Array(256);
@@ -325,11 +368,11 @@ function makeBrain(w) {
     for (let k = 0; k < 3; k++) { p[k] = Math.exp(p[k] - m); sum += p[k]; }
     for (let k = 0; k < 3; k++) p[k] /= sum;
   }
-  /** obs: 64 numbers -> [move, turn]; rand() in [0, 1) samples, null takes the top choice. */
+  /** obs: 67 numbers -> [move, turn]; rand() in [0, 1) samples, null takes the top choice. */
   function decide(obs, rand) {
     for (let j = 0; j < 256; j++) {
       let s = b0[j];
-      for (let i = 0; i < 64; i++) s += W0[j * 64 + i] * obs[i];
+      for (let i = 0; i < 67; i++) s += W0[j * 67 + i] * obs[i];
       h1[j] = swish(s);
     }
     for (let j = 0; j < 256; j++) {
