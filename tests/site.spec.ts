@@ -389,3 +389,10 @@ test("unknown archives are a 404", async ({ page }) => {
   const res = await page.goto("/galleries/inventory-system/archive");
   expect(res?.status()).toBe(404);
 });
+
+test("the gallery's title over the doorway opens the map", async ({ page }) => {
+  await page.goto("/galleries/ai-playground");
+  await page.getByRole("button", { name: "Gallery 04, AI Playground: open the map" }).click();
+  await expect(page.locator(".map")).toHaveClass(/on/);
+  await expect(page.getByRole("button", { name: "Gallery 04, AI Playground, you are here" })).toBeVisible();
+});

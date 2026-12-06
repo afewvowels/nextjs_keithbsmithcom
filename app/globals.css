@@ -287,10 +287,32 @@ button.tag:focus-visible {
   color: var(--muted);
 }
 
+/* the room's title over the doorway: a button that opens the map */
 .sign {
   position: absolute;
+  /* the padding is taken back with the margin, so the title stays where it was */
+  margin: -4px 0 0 -10px;
+  padding: 4px 10px;
+  box-sizing: content-box;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  color: inherit;
+  font-family: inherit;
   text-align: center;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.sign:hover,
+.sign:focus-visible {
+  background: rgba(42, 40, 37, 0.06);
+  outline: none;
+}
+
+.sign:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .sign small {
@@ -1202,24 +1224,34 @@ button.tag:focus-visible {
   background: #3a3733;
 }
 
+/* The walls hold only flat things (door, title, shading), so each is drawn as one flat layer:
+   separate layers inside a 3D wall are what Chrome dropped as a light patch on the back wall */
+.archive .face.back,
+.archive .face.left,
+.archive .face.right,
+.archive .face.floor,
+.archive .face.ceil {
+  transform-style: flat;
+}
+
 .archive .back {
-  background: #948f86;
+  background-color: #948f86;
 }
 
 .archive .left {
-  background: #8b867c;
+  background-color: #8b867c;
 }
 
 .archive .right {
-  background: #837e74;
+  background-color: #837e74;
 }
 
 .archive .floor {
-  background: #726d64;
+  background-color: #726d64;
 }
 
 .archive .ceil {
-  background: #9e998f;
+  background-color: #9e998f;
   overflow: hidden;
 }
 

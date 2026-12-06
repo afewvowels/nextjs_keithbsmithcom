@@ -27,6 +27,8 @@ export type RoomOptions = {
   onOpen: (slot: number) => void;
   onClose: () => void;
   onDoor: () => void;
+  /** The gallery's title over the doorway: opens the map */
+  onSign?: () => void;
   /** The work being looked at was clicked again, and it has a `play`: open it */
   onPlay?: (slot: number) => void;
 };
@@ -197,8 +199,9 @@ export function createRoom(o: RoomOptions): RoomHandle {
     });
 
     const dw = W * 0.15, dh = H * 0.6, door = W >= DOOR_MIN_WIDTH;
-    back += `<div class="sign" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
-        <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</div>`;
+    /* the gallery's title over the doorway opens the map */
+    back += `<button type="button" class="sign" data-sign aria-label="Gallery ${esc(g.number)}, ${esc(g.name)}: open the map" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
+        <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</button>`;
     if (door) {
       back += `<button class="door" data-door aria-label="Doorway to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span style="font-size:${px(fs * 0.05)}">ARCHIVE</span></button>`;
     }
@@ -409,6 +412,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   const onRoomClick = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
+    if (t.closest("[data-sign]")) {
+      e.stopPropagation();
+      o.onSign?.();
+      return;
+    }
     if (t.closest("[data-door]")) {
       e.stopPropagation();
       o.onDoor();

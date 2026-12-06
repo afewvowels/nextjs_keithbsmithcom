@@ -62,8 +62,8 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
   let resizeTimer: number | undefined;
   const timers: number[] = [];
 
-  function face(cls: string, w: number, h: number, tf: string, inner = "", attr = "") {
-    return `<div class="face ${cls}" ${attr} style="width:${px(w)};height:${px(h)};margin:${px(-h / 2)} 0 0 ${px(-w / 2)};transform:${tf}">${inner}</div>`;
+  function face(cls: string, w: number, h: number, tf: string, inner = "", attr = "", css = "") {
+    return `<div class="face ${cls}" ${attr} style="width:${px(w)};height:${px(h)};margin:${px(-h / 2)} 0 0 ${px(-w / 2)};transform:${tf};${css}">${inner}</div>`;
   }
   /** A box of five faces (no bottom), centred on its group's origin */
   function box(w: number, h: number, d: number, cls: string, x: Extra = {}) {
@@ -78,12 +78,15 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
   }
   const grp = (x: number, y: number, z: number, inner: string) =>
     `<div class="grp" style="transform:translate3d(${px(x)},${px(y)},${px(z)})">${inner}</div>`;
+  /** Corner shading, painted into the wall's own background (as background-image), so it is
+      drawn with the wall. As a separate layer over the wall, Chrome on a real GPU left part of
+      it undrawn once the panel opened and the view slid over: a light patch on the back wall. */
   function ao(edges: ("top" | "bottom" | "left" | "right")[], s: number) {
     const dir = { top: "to bottom", bottom: "to top", left: "to right", right: "to left" };
     const layers = edges.map(
       (e) => `linear-gradient(${dir[e]},rgba(20,16,12,.12),rgba(20,16,12,.04) ${px(s * 0.35)},transparent ${px(s)})`,
     );
-    return `<div class="ao" style="background:${layers.join(",")}"></div>`;
+    return `background-image:${layers.join(",")}`;
   }
   /** One work standing on edge, wrapped in brown paper: its name on both sides and up the
       spine. Without a work it is a bare board. */
@@ -224,11 +227,11 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     const rackBtn = `<button type="button" class="rack-key" data-rack aria-label="The racks: browse this gallery's archive"></button>`;
 
     room.innerHTML =
-      face("back", W, Hr, `translate3d(0px,${px(wallY)},${px(-D)})`, ao(["top", "bottom", "left", "right"], s) + rackBtn + door + base) +
-      face("left", D, Hr, `translate3d(${px(-W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(90deg)`, ao(["top", "bottom", "right"], s) + base) +
-      face("right", D, Hr, `translate3d(${px(W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(-90deg)`, ao(["top", "bottom", "left"], s) + base) +
-      face("floor", W, D, `translateY(${px(H / 2)}) translateZ(${px(-D / 2)}) rotateX(90deg)`, seams + pools + shadows + ao(["left", "right", "top"], s * 0.9)) +
-      face("ceil", W, Dc, `translateY(${px(yc)}) translateZ(${px((E - D) / 2)}) rotateX(-90deg)`, ao(["left", "right", "bottom"], s * 0.7) + grid + fixtures) +
+      face("back", W, Hr, `translate3d(0px,${px(wallY)},${px(-D)})`, rackBtn + door + base, "", ao(["top", "bottom", "left", "right"], s)) +
+      face("left", D, Hr, `translate3d(${px(-W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(90deg)`, base, "", ao(["top", "bottom", "right"], s)) +
+      face("right", D, Hr, `translate3d(${px(W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(-90deg)`, base, "", ao(["top", "bottom", "left"], s)) +
+      face("floor", W, D, `translateY(${px(H / 2)}) translateZ(${px(-D / 2)}) rotateX(90deg)`, seams + pools + shadows, "", ao(["left", "right", "top"], s * 0.9)) +
+      face("ceil", W, Dc, `translateY(${px(yc)}) translateZ(${px((E - D) / 2)}) rotateX(-90deg)`, grid + fixtures, "", ao(["left", "right", "bottom"], s * 0.7)) +
       pile;
     mark();
 

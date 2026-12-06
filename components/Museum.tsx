@@ -83,6 +83,10 @@ export default function Museum({ slug }: { slug: string }) {
           const w = workAt(g, i);
           if (w?.play) setPlaying(w);
         },
+        onSign: () => {
+          handle.current?.close();
+          setMapOpen(true);
+        },
         /* the back door leads to this gallery's archive */
         onDoor: () => {
           const h = handle.current;
