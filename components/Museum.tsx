@@ -8,6 +8,7 @@ import WorkDetails from "./WorkDetails";
 import { createRoom, type RoomHandle } from "@/lib/room";
 import {
   GALLERIES,
+  archiveHref,
   getGallery,
   galleryHref,
   reservedWork,
@@ -78,9 +79,15 @@ export default function Museum({ slug }: { slug: string }) {
           setFocus(-1);
           history.replaceState(history.state, "", location.pathname);
         },
+        onPlay: (i) => {
+          const w = workAt(g, i);
+          if (w?.play) setPlaying(w);
+        },
+        /* the back door leads to this gallery's archive */
         onDoor: () => {
-          handle.current?.close();
-          setMapOpen(true);
+          const h = handle.current;
+          if (h) h.walkOut(() => router.push(archiveHref(g)));
+          else router.push(archiveHref(g));
         },
       });
       handle.current = h;
@@ -161,10 +168,10 @@ export default function Museum({ slug }: { slug: string }) {
     setMapOpen(true);
   };
 
-  const go = (index: number) => {
+  const go = (index: number, archive: boolean) => {
     setMapOpen(false);
-    if (index === current) return;
-    const href = galleryHref(GALLERIES[index]);
+    if (index === current && !archive) return;
+    const href = archive ? archiveHref(GALLERIES[index]) : galleryHref(GALLERIES[index]);
     if (handle.current) handle.current.walkOut(() => router.push(href));
     else router.push(href);
   };
@@ -243,7 +250,7 @@ export default function Museum({ slug }: { slug: string }) {
               Close
             </button>
           </header>
-          <FloorPlan current={current} onSelect={go} />
+          <FloorPlan current={{ index: current, archive: false }} onSelect={go} />
         </div>
       </div>
 

@@ -27,6 +27,8 @@ export type RoomOptions = {
   onOpen: (slot: number) => void;
   onClose: () => void;
   onDoor: () => void;
+  /** The work being looked at was clicked again, and it has a `play`: open it */
+  onPlay?: (slot: number) => void;
 };
 
 export type RoomHandle = {
@@ -39,7 +41,7 @@ export type RoomHandle = {
 
 type Geo = { W: number; H: number; D: number; P: number; fs: number; y0: number; bx: number; fx: number };
 
-/** Below this width the doorway is hidden; the Map button does its job */
+/** Below this width the doorway (to the gallery's archive) is hidden; the Map button reaches it */
 export const DOOR_MIN_WIDTH = 900;
 const SHADE = "60,52,40";
 
@@ -198,7 +200,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
     back += `<div class="sign" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
         <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</div>`;
     if (door) {
-      back += `<button class="door" data-door aria-label="Doorway: open the museum map" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span style="font-size:${px(fs * 0.05)}">MAP</span></button>`;
+      back += `<button class="door" data-door aria-label="Doorway to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span style="font-size:${px(fs * 0.05)}">ARCHIVE</span></button>`;
     }
 
     /* Tracks stop short of the far wall; cans hang from them, aimed at the nearer wall */
@@ -253,6 +255,10 @@ export function createRoom(o: RoomOptions): RoomHandle {
     }
     room.classList.remove("hide-left", "hide-right");
     root.dataset.fw = focus < 0 ? "" : SLOTS[focus].wall;
+    /* the work being looked at: clicking it again plays it, if it plays (otherwise its
+       pointer goes back to an arrow, except on a snowglobe, which shakes) */
+    root.dataset.play = focus >= 0 && workAt(g, focus)?.play ? "1" : "";
+    room.querySelectorAll<HTMLElement>("[data-i]").forEach((el) => el.classList.toggle("here", Number(el.dataset.i) === focus));
     /* a side-wall snowglobe turns to face the camera coming up to it, and back again after */
     room.querySelectorAll<HTMLElement>(".globe").forEach((el) => {
       const w = focus < 0 || Number(el.dataset.i) !== focus ? "" : SLOTS[focus].wall;
@@ -357,10 +363,17 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   function open(i: number) {
     if (i < 0 || i >= n) return;
-    /* clicking a snowglobe you're already looking at shakes it again */
-    if (i === focus && isPlinth(g, i) && crisp.classList.contains("on")) {
-      shake();
-      return;
+    /* clicking the work you're already looking at plays it, if it plays; a snowglobe that
+       doesn't shakes again */
+    if (i === focus && crisp.classList.contains("on")) {
+      if (workAt(g, i)?.play && o.onPlay) {
+        o.onPlay(i);
+        return;
+      }
+      if (isPlinth(g, i)) {
+        shake();
+        return;
+      }
     }
     focus = i;
     root.classList.add("focused");

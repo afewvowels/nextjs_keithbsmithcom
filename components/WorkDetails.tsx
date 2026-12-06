@@ -13,6 +13,12 @@ export function Plate({ art, className }: { art: string; className?: string }) {
   );
 }
 
+/** A work's picture: its plate, or nothing if it is still wrapped (its box shows brown paper
+    and string, from the .wrap class) */
+export function Picture({ work }: { work: Work }) {
+  return work.wrapped ? null : <Plate art={work.art} />;
+}
+
 /**
  * The body of a work's label: paragraphs, a Play button for playable works, notes,
  * links, and for catalogue works the list. With `onPlay` (the room) Play opens the

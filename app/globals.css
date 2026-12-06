@@ -217,6 +217,12 @@ svg text {
   transform: none;
 }
 
+/* the work being looked at: a click plays it if it plays, otherwise there's nothing to click */
+.museum.focused:not([data-play="1"]) .work.here,
+.museum.focused:not([data-play="1"]) .tag.here {
+  cursor: default;
+}
+
 .work svg {
   position: absolute;
   display: block;
@@ -1180,5 +1186,583 @@ button.tag:focus-visible {
   .nf-plinth {
     justify-self: center;
     max-width: 18rem;
+  }
+}
+
+/* ================================================================
+   The archive: a gallery's storeroom (lib/archive.ts, components/Archive.tsx)
+   Warm concrete, a drop ceiling with fluorescent troffers, racks of works
+   wrapped in brown paper. Kraft is #c9a97b, its string #7b5a33.
+   ================================================================ */
+
+.archive {
+  --kraft: #c9a97b;
+  --string: #7b5a33;
+  --steel: #3a3733;
+  background: #3a3733;
+}
+
+.archive .back {
+  background: #948f86;
+}
+
+.archive .left {
+  background: #8b867c;
+}
+
+.archive .right {
+  background: #837e74;
+}
+
+.archive .floor {
+  background: #726d64;
+}
+
+.archive .ceil {
+  background: #9e998f;
+  overflow: hidden;
+}
+
+.archive .seam {
+  position: absolute;
+  background: rgba(30, 28, 25, 0.18);
+}
+
+.archive .pool {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 244, 214, 0.22), rgba(255, 244, 214, 0));
+}
+
+/* drop ceiling */
+.archive .tile {
+  position: absolute;
+  background: rgba(30, 28, 25, 0.22);
+}
+
+.archive .troffer {
+  position: absolute;
+  background: #f7f6ef;
+  border: var(--line) solid var(--ink);
+  box-shadow: 0 0 0 3px rgba(255, 255, 244, 0.35);
+}
+
+.archive .troffer i {
+  position: absolute;
+  top: 8%;
+  bottom: 8%;
+  width: 14%;
+  background: linear-gradient(to right, #fffef6, #fff 45%, #ece9dc);
+  border: 1px solid rgba(42, 40, 37, 0.35);
+  border-radius: 3px;
+}
+
+.archive .troffer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, transparent 0 6px, rgba(42, 40, 37, 0.1) 6px 7px);
+}
+
+/* the title over the door, which opens the map */
+.archive .sign {
+  padding: 4px 10px;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  color: #f1eee7;
+  letter-spacing: 0.02em;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.archive .sign small {
+  color: #f1eee7;
+  letter-spacing: 0.16em;
+  opacity: 0.7;
+}
+
+.archive .sign:hover,
+.archive .sign:focus-visible {
+  background: rgba(241, 238, 231, 0.12);
+  outline: none;
+}
+
+.archive .sign:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* the doorway back into the bright gallery */
+.archive .door {
+  background: #5d5952;
+}
+
+.archive .door::before {
+  inset: 6% 8% 0;
+  height: auto;
+  border: 0;
+  background: linear-gradient(to bottom, #f6f4ef 0 58%, #d9d4c9 58% 100%);
+  opacity: 0.95;
+}
+
+.archive .door:hover,
+.archive .door:focus-visible {
+  background: #66625a;
+}
+
+/* the racks */
+.archive .grp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.85s cubic-bezier(0.65, 0, 0.25, 1);
+}
+
+.archive .steel {
+  background: var(--steel);
+  border: 1px solid #1d1b19;
+}
+
+/* the rack's base is built in sections; hide the seams between them */
+.archive .steel.seg {
+  border-left: 0;
+  border-right: 0;
+}
+
+.archive .backing {
+  background: #4a4640;
+  border: 1px solid #1d1b19;
+}
+
+.archive [data-rack] {
+  cursor: pointer;
+}
+
+.archive .rack-key {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 3%;
+  height: 58%;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.archive .rack-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* a wrapped work: kraft paper, string, its name in marker on the sides and up the spine */
+.archive .pk {
+  background: var(--kraft);
+  border: 1px solid var(--ink);
+  transition: filter 0.25s;
+}
+
+.archive .pk.side {
+  background: #bf9f71;
+  overflow: hidden;
+}
+
+.archive .pk.spine {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #d1b386;
+}
+
+.archive .pk.spine span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.archive .pk.blank,
+.archive .pk.blank.side,
+.archive .pk.blank.spine {
+  background: #e3dccd;
+}
+
+.archive .pname {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 16%;
+  font-family: "Marker Felt", "Comic Sans MS", "Bradley Hand", var(--font);
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--ink);
+  transform: rotate(-3deg);
+}
+
+.archive .tape {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22%;
+  height: 2px;
+  background: var(--string);
+}
+
+.archive .tape::after {
+  content: "";
+  position: absolute;
+  top: -9999px;
+  bottom: -9999px;
+  left: 62%;
+  width: 2px;
+  background: var(--string);
+}
+
+.archive .room.rack-hot .parcel .pk {
+  filter: brightness(1.08);
+}
+
+.archive .parcel.peek .pk,
+.archive .parcel.out .pk {
+  filter: brightness(1.14);
+}
+
+/* the overlays: light text on concrete, a dimmer, and the framed preview */
+.archive .hud {
+  color: #f1eee7;
+  text-shadow: 0 1px 8px rgba(30, 28, 25, 0.55);
+}
+
+.archive .hud .where {
+  color: #f1eee7;
+  transition: opacity 0.4s;
+}
+
+/* the panel slides in under it */
+.archive.open .hud .where {
+  opacity: 0;
+}
+
+.archive .hbtn {
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.archive .fade {
+  background: #3a3733;
+}
+
+.archive.open .hint {
+  opacity: 0;
+}
+
+.archive .dim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgba(20, 18, 16, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+
+.archive .dim.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.archive .preview {
+  position: absolute;
+  z-index: 3;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  box-shadow: 0 30px 60px -28px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.94);
+  transition:
+    opacity 0.4s,
+    transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.archive .preview.on {
+  opacity: 1;
+  transform: none;
+}
+
+.archive .preview.on.playable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.archive .preview svg {
+  position: absolute;
+  inset: 9%;
+  width: 82%;
+  height: 82%;
+}
+
+.archive .preview .cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 14px);
+  text-align: center;
+  color: #f1eee7;
+  font-size: 14px;
+}
+
+/* still wrapped: brown paper tied with string, wherever the work's picture would be */
+.archive .preview.wrap,
+.th.wrap,
+.plate.wrap {
+  background: var(--kraft, #c9a97b);
+}
+
+.archive .preview.wrap::before,
+.archive .preview.wrap::after,
+.th.wrap::before,
+.th.wrap::after,
+.plate.wrap::before,
+.plate.wrap::after {
+  content: "";
+  position: absolute;
+  background: #7b5a33;
+}
+
+.archive .preview.wrap::before,
+.th.wrap::before,
+.plate.wrap::before {
+  left: 0;
+  right: 0;
+  top: 48%;
+  height: 2px;
+}
+
+.archive .preview.wrap::after,
+.th.wrap::after,
+.plate.wrap::after {
+  top: 0;
+  bottom: 0;
+  left: 48%;
+  width: 2px;
+}
+
+/* the list in the panel */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list button {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  gap: 2px 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 6px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  cursor: pointer;
+}
+
+.list button:hover,
+.list button:focus-visible {
+  background: #f3efe7;
+  outline: none;
+}
+
+.list button:focus-visible {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.th {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  grid-row: span 2;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+}
+
+.th svg {
+  position: absolute;
+  inset: 4px;
+  width: 38px;
+  height: 38px;
+}
+
+.list b {
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.list small {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.chip {
+  grid-row: span 2;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* the map: each archive is a darker strip behind its gallery */
+.plan .rm.arc rect {
+  fill: #b9b4aa;
+}
+
+.plan .rm.arc.cur rect {
+  fill: #a9a398;
+}
+
+.plan .rm.arc:hover rect,
+.plan .rm.arc:focus-visible rect {
+  fill: #fff3ef;
+}
+
+.plan .arc .t {
+  font-size: 12px;
+}
+
+.plan-door {
+  stroke: var(--frame);
+  stroke-width: 3;
+}
+
+/* phones: the archive as two lists of collapsible items */
+.flat-h {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin: 26px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink);
+}
+
+.arc-item {
+  border-bottom: 1px solid var(--rule);
+}
+
+.arc-item summary {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 64px;
+  padding: 8px 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.arc-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.arc-item summary b {
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+.arc-item summary small {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.arc-item .chev {
+  grid-row: span 2;
+  width: 12px;
+  height: 12px;
+  margin: 0 6px 6px 0;
+  border-right: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  transform: rotate(45deg);
+  transition: transform 0.2s;
+}
+
+.arc-item[open] .chev {
+  transform: rotate(225deg);
+  margin: 6px 6px 0 0;
+}
+
+.arc-item .body {
+  padding: 4px 0 18px 60px;
+  font-size: 15px;
+}
+
+.arc-item .meta {
+  color: var(--muted);
+}
+
+.arc-item .chip {
+  display: inline-block;
+  margin-bottom: 8px;
+}
+
+/* the work again, framed, once its item is open */
+.plate {
+  position: relative;
+  width: min(100%, 280px);
+  aspect-ratio: 1;
+  margin: 10px 8px 22px;
+  padding: 18px;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  box-shadow:
+    0 0 0 7px var(--wall),
+    0 0 0 8px var(--ink);
+}
+
+.plate svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* each gallery in the phone nav, with its archive beside it */
+.flat-nav li {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.flat-nav li > :first-child {
+  flex: 1;
+}
+
+.flat-nav .arc-link,
+.flat-nav .arc-here {
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive .grp,
+  .archive .preview,
+  .archive .dim {
+    transition-duration: 0.01s !important;
   }
 }

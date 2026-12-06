@@ -2,7 +2,7 @@
 
 A small museum of things I've made, at **[keithbsmith.com](https://keithbsmith.com)**.
 
-The site is a line drawing of a gallery you can stand inside. Move the mouse and the room shifts around you. Click a frame or a snowglobe on a plinth and the camera walks up to the work while its label slides in beside it. Some works are playable right in the room. The Map button (or the doorway) takes you to the other galleries. On a phone, each gallery becomes a simple scrolling page.
+The site is a line drawing of a gallery you can stand inside. Move the mouse and the room shifts around you. Click a frame or a snowglobe on a plinth and the camera walks up to the work while its label slides in beside it. Some works are playable right in the room: click one again once you're in front of it, or use its ▶ Play button. The doorway at the back of each gallery leads to its archive, a concrete storeroom where works that don't fit on the walls stand wrapped in brown paper in the racks. The Map button takes you between galleries and archives. On a phone, each gallery becomes a simple scrolling page, and each archive a pair of lists.
 
 **Now showing in Gallery 01, Games & Mods:**
 - **WePlay**: 40+ Factorio mods, with ten favourites on display
@@ -24,6 +24,8 @@ In the room, Shatter is sealed in a snowglobe, and the other three stand on thei
 - **Doom Clone**: a trained agent that clears procedural rooms and walks out, drawn as a retro raycaster. `games-src/doom/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/doom/src/core.js` is `DoomWorld.cs` in JavaScript
 - **Infinite Road**: a trained driver on endless random country roads, with grass, dirt shoulders and trees around it. `games-src/road/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/road/src/core.js` is `RoadBuilder.cs` + `CarAgent.cs` in JavaScript, and `node games-src/road/test.js public/games/road/index.html` drives the baked brain through 200 roads to check the copy
 - **Biplane**: a trained pilot flying an endless course of rings over patchwork farmland, with the scenery in soft focus. `games-src/biplane/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/biplane/src/core.js` is `BiplaneFlight.cs` + `RingCourse.cs` + the agent's observations in JavaScript (the same as `sim/biplane/biplane_core.js` in `unity_ml-agents_exhibits`), and `node games-src/biplane/test.js public/games/biplane/index.html` flies the baked brain through 200 one-minute courses to check the copy
+
+**In the AI Playground's archive**, still in training: **Parking Lot**.
 
 Gallery 03 (Web Projects) is being installed.
 
@@ -51,10 +53,13 @@ npm run dev                        # http://localhost:3000
 | `lib/museum.ts` | **The collection**: galleries, their slots, and the works hung in them |
 | `lib/art.ts` | The line-art plates (small SVG drawings) on the walls |
 | `lib/room.ts` | The 3D room: walls, frames, plinths, lights, camera moves, parallax |
+| `lib/archive.ts` | A gallery's archive: the storeroom, drop ceiling and racks of wrapped works |
 | `lib/globe.ts` | The snowglobes that stand on the plinths |
 | `lib/water.ts`, `lib/cloud.ts`, `lib/flame.ts` | The line-drawn sea, cloud and flame that stand on plinths in place of a globe |
 | `components/Museum.tsx` | Mounts the room and adds the header, label panel, map and screening room |
 | `components/Placard.tsx` | The flat phone view of a gallery (also what search engines read) |
+| `components/Archive.tsx`, `components/ArchiveFlat.tsx` | An archive's room, list panel and framed preview, and its phone view |
+| `components/FloorPlan.tsx` | The map: each gallery with its archive behind it |
 | `app/not-found.tsx` | The 404: an empty plinth with the error standing on it |
 | `public/games/` | Playable works, each one self-contained `index.html` |
 | `games-src/` | Sources and build scripts for the playable works |
@@ -69,9 +74,10 @@ Everything is in `lib/museum.ts`:
 3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8). Every plinth carries a snowglobe: a work on a plinth is sealed inside it (its `art` plate, in the middle of the snow), and an empty one says Reserved. Walking up to a globe, or clicking it again, gives it a shake. Set a work's `vessel` to `"water"`, `"cloud"` or `"flame"` to show it as a block of sea, a floating cloud or a flame instead.
 4. **Playable works:** add `play: { src, title, needs }` and put the game in `public/games/<id>/`. Its panel gets a ▶ Play button that opens the screening room. A game can post `"museum:close"` to its parent window to close it on Escape.
 5. **Catalogue works** (like WePlay) add `catalogueList` to list a whole body of work in a wider panel.
-6. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 300 canvas).
+6. **Archive it:** put a work's id in a gallery's `archive` array to keep it in that gallery's archive (`/galleries/<slug>/archive`). The archive lists the gallery's works on view first, then these. Mark a work in progress `wrapped: true` and it shows as a brown-paper parcel with no picture.
+7. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 330 canvas; its archive takes the top 40).
 
-A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work. The first gallery is also the home page.
+A link like `/galleries/games-and-mods#weplay` opens the room and walks straight up to that work, and `/galleries/ai-playground/archive#parking-lot` pulls that work from the archive's rack. The first gallery is also the home page.
 
 ## Tests
 
@@ -86,7 +92,7 @@ This runs `next build` and then the Playwright tests in `tests/`. It always ends
 
 ## Deploying
 
-Every push to `main` deploys to production on Vercel, and other branches get preview links. alienherald.earth redirects here.
+Every push to `main` deploys to production on Vercel, and other branches get preview links.
 
 ## License
 

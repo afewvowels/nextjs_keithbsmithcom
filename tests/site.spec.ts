@@ -295,3 +295,97 @@ test("Cumulus floats over its plinth as a drawing, and Play brings up the real c
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
 });
+
+test("clicking a work you're looking at plays it", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#cube-guy");
+  await expect(panel(page).getByRole("heading", { name: "Cube Guy", level: 2 })).toBeVisible();
+  await expect(page.locator(".crisp")).toHaveClass(/on/);
+  await page.getByRole("button", { name: "Cube Guy" }).first().click({ force: true });
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  await expect(page.locator(".theatre h2")).toHaveText("Cube Guy");
+  expect(errors).toEqual([]);
+});
+
+/* ---------- the archives ---------- */
+
+test("a gallery's back door leads to its archive, and its door leads back", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground");
+  await page.getByRole("button", { name: "Doorway to the archive of Gallery 04" }).click();
+  await expect(page).toHaveURL(/\/galleries\/ai-playground\/archive$/);
+  await expect(page.locator(".where")).toHaveText(/Gallery 04 · AI Playground · Archive/);
+
+  await page.getByRole("button", { name: "Doorway back into Gallery 04, AI Playground" }).click();
+  await expect(page).toHaveURL(/\/galleries\/ai-playground$/);
+  expect(errors).toEqual([]);
+});
+
+test("the archive's racks list the works on view, then the archived ones", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive");
+  /* the racks are one target; the keyboard reaches them through a stand-in button */
+  await page.getByRole("button", { name: "The racks: browse this gallery's archive" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panel(page)).toHaveClass(/open/);
+  await expect(panel(page).locator("h3")).toHaveText(["On view in Gallery 04", "Archived works"]);
+  await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(5);
+  await expect(panel(page).locator(".list").nth(1).locator("button")).toHaveCount(1);
+
+  /* picking one pulls it out of the rack, shows it framed, and switches the panel to it */
+  await panel(page).getByRole("button", { name: /Parking Lot/ }).click();
+  await expect(panel(page).getByRole("heading", { name: "Parking Lot", level: 2 })).toBeVisible();
+  await expect(page).toHaveURL(/#parking-lot$/);
+  await expect(page.locator(".preview")).toHaveClass(/wrap/);
+  await expect(page.locator(".parcel.out")).toHaveCount(1);
+
+  await page.keyboard.press("Escape");
+  await expect(panel(page).getByRole("heading", { name: "The Archive", level: 2 })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).not.toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test("a work on view in the archive plays from its framed preview", async ({ page }) => {
+  await page.goto("/galleries/ai-playground/archive#doom-clone");
+  await expect(panel(page).getByRole("heading", { name: "Doom Clone", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /walk to it in Gallery 04/ })).toHaveAttribute(
+    "href",
+    "/galleries/ai-playground#doom-clone",
+  );
+  await expect(page.locator(".preview")).toHaveClass(/on/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+});
+
+test("the archive's title opens the map, which shows each gallery with its archive", async ({ page }) => {
+  await page.goto("/galleries/ai-playground/archive");
+  await page.getByRole("button", { name: /open the map/ }).click();
+  await expect(page.locator(".map")).toHaveClass(/on/);
+  await expect(page.locator(".plan .rm.arc")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Archive of Gallery 04 (AI Playground), you are here" })).toBeVisible();
+  await page.getByRole("button", { name: "Archive of Gallery 01 (Games & Mods)" }).click();
+  await expect(page).toHaveURL(/\/galleries\/games-and-mods\/archive$/);
+});
+
+test("narrow windows get one long rack and no door in the archive", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await page.goto("/galleries/ai-playground/archive");
+  await expect(page.locator(".archive .parcel").first()).toBeAttached();
+  await expect(page.locator(".archive .door")).toHaveCount(0);
+});
+
+test("phones get the archive as two lists, Gallery and Archived", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/galleries/ai-playground/archive");
+  await expect(page.locator(".flat-archive")).toBeVisible();
+  await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
+  await expect(page.locator(".arc-item")).toHaveCount(6);
+  await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
+  await expect(page.locator("#biplane .plate")).toBeVisible();
+});
+
+test("unknown archives are a 404", async ({ page }) => {
+  const res = await page.goto("/galleries/inventory-system/archive");
+  expect(res?.status()).toBe(404);
+});

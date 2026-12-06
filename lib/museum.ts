@@ -10,6 +10,9 @@
  *   stands on it as a block of sea if its `vessel` is "water", or floats over it as a cloud if
  *   its `vessel` is "cloud".
  * - `works[i]` is the id of the work in slot i, or null for a reserved spot.
+ * - `archive` lists works kept in the gallery's archive, the storeroom through its back door
+ *   (/galleries/<slug>/archive). They stand wrapped in its racks; the archive's list shows the
+ *   gallery's works on view first, then these.
  */
 
 export type Link = { label: string; href: string };
@@ -43,6 +46,8 @@ export type Work = {
   vessel?: "globe" | "flame" | "water" | "cloud";
   /** A browser-playable piece, served from public/ and opened in the screening room */
   play?: { src: string; title: string; needs?: string };
+  /** Still in brown paper (a work in progress): shown wrapped, with no plate */
+  wrapped?: boolean;
   /** A catalogue work (like WePlay) lists a whole body of work in its panel */
   catalogueList?: {
     featured: FeaturedMod[];
@@ -64,7 +69,10 @@ export type Gallery = {
   works: (string | null)[];
   plinths?: number[];
   floorPlinths?: boolean;
-  /** Room rectangle on the map (600 x 300 canvas) */
+  /** Ids of works kept in the gallery's archive, in rack order */
+  archive?: string[];
+  /** Room rectangle on the map (600 x 330 canvas): the archive takes the top 40 units, behind
+      the gallery's back door */
   plan: { x: number; y: number; w: number; h: number };
 };
 
@@ -315,6 +323,18 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch him clear rooms; New level deals a fresh one. The map shows what his rays see.",
     },
   },
+  "parking-lot": {
+    id: "parking-lot",
+    title: "Parking Lot",
+    catalogue: "unity_ml-agents_exhibits · after unity_00_16_ml-agents_parking_lot (2019)",
+    medium: "2026 · Unity ML-Agents, C# · in training",
+    art: "",
+    wrapped: true,
+    tag: "In training",
+    label: [
+      "Still in training. A car on a procedurally drawn lot has to find its own space and park in it without bumping the cars around it too much.",
+    ],
+  },
   "infinite-road": {
     id: "infinite-road",
     title: "Infinite Road",
@@ -362,7 +382,7 @@ export const GALLERIES: Gallery[] = [
     works: ["weplay", "tiny-planets", "assignment-04", null, "beam-library", null, null, null],
     plinths: [3],
     floorPlinths: true,
-    plan: { x: 20, y: 20, w: 270, h: 120 },
+    plan: { x: 20, y: 20, w: 270, h: 132 },
   },
   {
     slug: "3d-and-animation",
@@ -371,7 +391,7 @@ export const GALLERIES: Gallery[] = [
     summary: "Modelling, rendering and medical animation.",
     works: [null, "shatter", "swell", "cumulus", "ember", null],
     plinths: [1, 2, 3, 4],
-    plan: { x: 310, y: 20, w: 270, h: 120 },
+    plan: { x: 310, y: 20, w: 270, h: 132 },
   },
   {
     slug: "web-projects",
@@ -379,7 +399,7 @@ export const GALLERIES: Gallery[] = [
     name: "Web Projects",
     summary: "Experiments that live on the internet.",
     works: [null, null, null, null, null, null],
-    plan: { x: 20, y: 160, w: 270, h: 120 },
+    plan: { x: 20, y: 175, w: 270, h: 132 },
   },
   {
     slug: "ai-playground",
@@ -388,7 +408,8 @@ export const GALLERIES: Gallery[] = [
     summary: "Small agents, trained at home with Unity ML-Agents.",
     works: [null, "biplane", "chameleon", "cube-guy", "doom-clone", "infinite-road"],
     plinths: [2],
-    plan: { x: 310, y: 160, w: 270, h: 120 },
+    archive: ["parking-lot"],
+    plan: { x: 310, y: 175, w: 270, h: 132 },
   },
 ];
 
@@ -399,6 +420,20 @@ export function getGallery(slug: string): Gallery | undefined {
 }
 
 export const galleryHref = (g: Gallery) => (g === ENTRANCE ? "/" : `/galleries/${g.slug}`);
+
+export const archiveHref = (g: Gallery) => `/galleries/${g.slug}/archive`;
+
+/** Works kept in a gallery's archive */
+export const archivedIn = (g: Gallery) => (g.archive ?? []).map((id) => WORKS[id]).filter(Boolean);
+
+/** One row of an archive's list: a work, and whether it is out on the gallery's walls */
+export type ArchiveItem = { work: Work; onView: boolean };
+
+/** An archive's list: the gallery's works on view first, then the archived ones */
+export const archiveItems = (g: Gallery): ArchiveItem[] => [
+  ...worksIn(g).map((work) => ({ work, onView: true })),
+  ...archivedIn(g).map((work) => ({ work, onView: false })),
+];
 
 export const slotCount = (g: Gallery) => (g.floorPlinths ? 8 : 6);
 

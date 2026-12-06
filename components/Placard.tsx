@@ -1,6 +1,6 @@
 import Link from "next/link";
 import WorkDetails, { Plate } from "./WorkDetails";
-import { GALLERIES, galleryHref, worksIn, type Gallery } from "@/lib/museum";
+import { GALLERIES, archiveHref, archivedIn, galleryHref, worksIn, type Gallery } from "@/lib/museum";
 
 /**
  * The phone view of a gallery: works stacked as framed plates with their
@@ -18,7 +18,10 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
       </header>
       <h1>{g.name}</h1>
       <p className="sub">
-        Gallery {g.number} · {works.length ? `${works.length} work${works.length > 1 ? "s" : ""}` : "In preparation"}
+        Gallery {g.number} · {works.length ? `${works.length} work${works.length > 1 ? "s" : ""}` : "In preparation"} ·{" "}
+        <Link href={archiveHref(g)}>
+          the archive{archivedIn(g).length ? ` (${archivedIn(g).length} more)` : ""}
+        </Link>
       </p>
 
       {works.map((w) => (
@@ -51,6 +54,9 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
                   {o.number} · {o.name}
                 </Link>
               )}
+              <Link href={archiveHref(o)} className="arc-link">
+                Archive
+              </Link>
             </li>
           ))}
         </ul>
