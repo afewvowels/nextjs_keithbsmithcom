@@ -10,13 +10,22 @@ The site is a line drawing of a gallery you can stand inside. Move the mouse and
 - **Assignment 04**: a top-down arena game from CS school, rebuilt from Unity for the browser
 - **Beam Library**: the beam effects behind the WePlay weapons, running live
 
+**Now showing in Gallery 02, 3D & Animation:**
+- **Shatter**: click a solid and it breaks into pieces that tumble onto the floor, then mends and does it again. A live Voronoi fracture: seeds crowd round the spot you hit, and the solid is cut into closed cells in a Web Worker, which then fall under a hand-written rigid-body step. One form in four is Suzanne, the enemy from Assignment 04. Source and build script in `games-src/shatter/`; `node test/fracture.test.js` there checks that every piece comes out closed and the volumes add up
+- **Swell**: a block of sea cut out of the ocean. Six swells with sharpened crests plus a wave-equation ripple grid you can stir with the mouse, with sky reflections, light glowing through the crests, whitecaps and caustics on the floor. Sea state runs from Glassy to Storm
+- **Cumulus**: a cloud floating over its plinth, raymarched live. A heap of soft blobs, eaten away by Perlin-Worley and Worley noise baked at load, lit by a march toward the sun with multiple scattering. Click it to make it puff up. Weather grows it from a fair-weather puff into a thunderstorm with an anvil top, rain and lightning (at most three flashes a second, and no automatic lightning with reduced motion)
+- **Ember**: a burning ball of embers. A 2D stable-fluids fire (buoyancy, swirl and combustion that billows as the gas expands) drawn as glowing soot over smoke, with bloom, around a charred orb lit by its own flames
+
+In the room, Shatter is sealed in a snowglobe, and the other three stand on their plinths as animated line drawings (`lib/water.ts`, `lib/cloud.ts`, `lib/flame.ts`). Swell, Cumulus and Ember are hand-written single files, so each `index.html` is its own source.
+
 **Now showing in Gallery 04, AI Playground:**
 - **Chameleon**: a small neural network, trained with Unity ML-Agents, that matches its colour to a swatch. `games-src/chameleon/build.py` bakes the trained `.onnx` and the mesh (`.glb`) from `unity_ml-agents_exhibits` into one page
 - **Cube Guy**: a trained agent that pushes a ball into a goal, after a 2019 warehouse experiment. `games-src/cubeguy/build.py` bakes the trained `.onnx` and his face texture into one page; the physics is `CubeGuyWorld.cs`, copied into the page line for line
 - **Doom Clone**: a trained agent that clears procedural rooms and walks out, drawn as a retro raycaster. `games-src/doom/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/doom/src/core.js` is `DoomWorld.cs` in JavaScript
 - **Infinite Road**: a trained driver on endless random country roads, with grass, dirt shoulders and trees around it. `games-src/road/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/road/src/core.js` is `RoadBuilder.cs` + `CarAgent.cs` in JavaScript, and `node games-src/road/test.js public/games/road/index.html` drives the baked brain through 200 roads to check the copy
+- **Biplane**: a trained pilot flying an endless course of rings over patchwork farmland, with the scenery in soft focus. `games-src/biplane/build.py` bakes the trained `.onnx` (as float16) into one page; `games-src/biplane/src/core.js` is `BiplaneFlight.cs` + `RingCourse.cs` + the agent's observations in JavaScript (the same as `sim/biplane/biplane_core.js` in `unity_ml-agents_exhibits`), and `node games-src/biplane/test.js public/games/biplane/index.html` flies the baked brain through 200 one-minute courses to check the copy
 
-Galleries 02 and 03 (3D & Animation, Web Projects) are being installed.
+Gallery 03 (Web Projects) is being installed.
 
 ## Built with
 
@@ -43,6 +52,7 @@ npm run dev                        # http://localhost:3000
 | `lib/art.ts` | The line-art plates (small SVG drawings) on the walls |
 | `lib/room.ts` | The 3D room: walls, frames, plinths, lights, camera moves, parallax |
 | `lib/globe.ts` | The snowglobes that stand on the plinths |
+| `lib/water.ts`, `lib/cloud.ts`, `lib/flame.ts` | The line-drawn sea, cloud and flame that stand on plinths in place of a globe |
 | `components/Museum.tsx` | Mounts the room and adds the header, label panel, map and screening room |
 | `components/Placard.tsx` | The flat phone view of a gallery (also what search engines read) |
 | `app/not-found.tsx` | The 404: an empty plinth with the error standing on it |
@@ -56,7 +66,7 @@ Everything is in `lib/museum.ts`:
 
 1. **Add a work** to `WORKS`: title, catalogue line, medium, label paragraphs, a short `tag` for the wall label, and an `art` plate from `lib/art.ts` (or draw a new one there, on a 100 × 100 SVG canvas).
 2. **Hang it** by putting its id in a gallery's `works` array. Each gallery has 6 wall slots, walking the room clockwise: left near, left far, back left, back right, right far, right near. `null` is a reserved spot.
-3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8). Every plinth carries a snowglobe: a work on a plinth is sealed inside it (its `art` plate, in the middle of the snow), and an empty one says Reserved. Walking up to a globe, or clicking it again, gives it a shake.
+3. **Plinths:** list a wall slot's index in `plinths` to show a plinth against the wall instead of a frame. `floorPlinths: true` adds two low plinths in the middle of the room (slots 7 and 8). Every plinth carries a snowglobe: a work on a plinth is sealed inside it (its `art` plate, in the middle of the snow), and an empty one says Reserved. Walking up to a globe, or clicking it again, gives it a shake. Set a work's `vessel` to `"water"`, `"cloud"` or `"flame"` to show it as a block of sea, a floating cloud or a flame instead.
 4. **Playable works:** add `play: { src, title, needs }` and put the game in `public/games/<id>/`. Its panel gets a ▶ Play button that opens the screening room. A game can post `"museum:close"` to its parent window to close it on Escape.
 5. **Catalogue works** (like WePlay) add `catalogueList` to list a whole body of work in a wider panel.
 6. **Add a gallery** to `GALLERIES`, with a `plan` rectangle for the map (600 × 300 canvas).

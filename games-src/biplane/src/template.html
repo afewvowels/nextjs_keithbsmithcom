@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biplane</title>
+<style>
+  /* Biplane: a trained pilot on an endless course of rings. Museum chrome over an open sky. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d2e8; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #gauge { right: 18px; bottom: 22px; padding: 8px 12px; border-radius: 10px; background: rgba(253, 252, 249, 0.85);
+    border: 1px solid var(--ink); font-variant-numeric: tabular-nums; pointer-events: none; min-width: 124px; }
+  #gauge .v { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  #gauge .u { color: var(--soft); font-size: 12px; margin-left: 3px; }
+  #gauge .alt { color: var(--soft); font-size: 12px; margin-top: -2px; }
+  #gauge .row { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--soft); }
+  #gauge .row span { width: 40px; }
+  #gauge .track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: rgba(42, 40, 37, 0.15); overflow: hidden; }
+  #gauge .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: var(--ink); }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--ink); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 0 6px rgba(253, 252, 249, 0.9); }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+    #gauge { top: 92px; bottom: auto; right: 12px; min-width: 104px; padding: 6px 10px; }
+    #gauge .v { font-size: 18px; }
+    .bar { gap: 4px; padding: 4px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 20px);
+      border-radius: 24px; }
+    .bar button { padding: 0 12px; font-size: 13px; min-height: 36px; }
+    .hint { bottom: 118px; padding: 0 16px; }
+  }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="A red and cream biplane flown by a trained agent through an endless line of rings over farmland"></canvas>
+<div class="ui top"><div><b>Biplane</b><span id="status" aria-live="polite"></span></div><div id="score"></div></div>
+<div class="ui" id="gauge" aria-hidden="true">
+  <div><span class="v" id="kmh">0</span><span class="u">km/h</span></div>
+  <div class="alt"><span id="alt">0</span> m up</div>
+  <div class="row"><span>pitch</span><div class="track"><div class="fill" id="pitchbar"></div></div></div>
+  <div class="row"><span>roll</span><div class="track"><div class="fill" id="rollbar"></div></div></div>
+  <div class="row"><span>throttle</span><div class="track"><div class="fill" id="thrbar"></div></div></div>
+</div>
+<p class="ui hint" id="hint">It sees only the next three rings: where they are and which way they face. Nobody told it to fly flat out.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <button id="new">New sky</button>
+  <button id="course">Course: Barnstormer</button>
+  <button id="cam">Camera: Chase</button>
+  <button id="eyes" aria-pressed="false">Its eyes</button>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const META = %%META%%;
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const raw = bytes("%%BRAIN%%");
+const decide = makeBrain(f16ToF32(new Uint16Array(raw.buffer)), META);
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------------- Flying (as BiplaneAgent.cs, except a miss lays a new course instead of ending) ---------------- */
+const DT = 0.02, DECISION = 5;
+const COURSES = [["Straight", 0], ["Gentle", 0.25], ["Banking", 0.5], ["Aerobatic", 0.75], ["Barnstormer", 1]];
+let courseIdx = 4;
+const SHOWN = 6;                     // rings drawn ahead; it sees the first three (more are queued only for the view)
+const act = new Float32Array(3);
+let plane, course, steps = 0, ringCount = 0, missCount = 0, streak = 0;
+let prevPos = [0, 100, 0], prevRot = [0, 0, 0, 1];
+let flashes = [];                    // rings just flown through, opening out and fading
+let missFlash = null;                // a ring that was missed, going red and fading
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+const score = () => { $("score").textContent = `${ringCount} rings · ${missCount} missed`; };
+
+function newSky() {
+  const S = courseSettings(COURSES[courseIdx][1]);
+  const rnd = () => Math.random();
+  const rot = quat.mul(
+    quat.mul(quat.angleAxis(rnd() * 360, [0, 1, 0]), quat.angleAxis(-(rnd() * 2 - 1) * S.startPitchJitter, [1, 0, 0])),
+    quat.angleAxis((rnd() * 2 - 1) * S.startRollJitter, [0, 0, 1]));
+  plane = makePlane([0, 100, 0], rot, FLIGHT.cruiseSpeed, 0.55);
+  course = makeCourse(COURSES[courseIdx][1], makeRng((Math.random() * 4294967296) >>> 0), SHOWN);
+  startCourse(course, plane);
+  steps = 0; streak = 0; act.fill(0); flashes = []; missFlash = null;
+  origin = [0, 0];
+  prevPos = plane.pos.slice(); prevRot = plane.rot.slice();
+  snapCamera = true;
+  rebuildWorld(true);
+  setStatus(`${COURSES[courseIdx][0]} course`);
+  score();
+}
+
+/** After a miss (or, rarely, the ground), carry on: a fresh course from wherever it is now. */
+function freshCourse(reason) {
+  const r = course.rings[0];
+  missFlash = { pos: r.pos.slice(), normal: r.normal, radius: r.radius, t: 0 };
+  if (plane.pos[1] < 25) {   // too low to recover: put it back up in the sky, level
+    const f = quat.rotate(plane.rot, [0, 0, 1]);
+    plane = makePlane([plane.pos[0], 100, plane.pos[2]], quat.fromHeadingPitch(headingOf(f), 0), FLIGHT.cruiseSpeed, 0.55);
+    prevPos = plane.pos.slice(); prevRot = plane.rot.slice();
+    snapCamera = true;
+  }
+  course = makeCourse(COURSES[courseIdx][1], course.rng, SHOWN);
+  startCourse(course, plane);
+  steps = 0; streak = 0;
+  missCount++;
+  setStatus(reason);
+  score();
+}
+
+function tick() {
+  prevPos = plane.pos.slice(); prevRot = plane.rot.slice();
+  if (steps % DECISION === 0) decide(observe(plane, course), act);
+  flightStep(plane, act[0], act[1], act[2], DT);
+  course.ringTime += DT;
+  steps++;
+  propAngle += (900 + 2400 * plane.throttle) * DT * Math.PI / 180;
+
+  if (plane.pos[1] < 1) { freshCourse("Clipped the ground; new course"); return; }
+  const hit = checkRing(course, plane);
+  if (hit && hit.pass) {
+    const r = course.rings[0];
+    flashes.push({ pos: r.pos.slice(), normal: r.normal, radius: r.radius, t: 0, centre: 1 - Math.min(hit.offset / r.radius, 1) });
+    advanceCourse(course);
+    ringCount++; streak++;
+    if (ringRide >= 0) ringRide = 0;   // the ringside camera moves on to the next ring
+    setStatus(streak >= 10 ? `${streak} in a row` : `${COURSES[courseIdx][0]} course`);
+    score();
+  } else if (hit || course.ringTime > ringTimeout(course)) {
+    freshCourse(hit ? "Missed one; new course" : "Lost the line; new course");
+  }
+  if (Math.abs(plane.pos[0]) > 3000 || Math.abs(plane.pos[2]) > 3000) recentre();
+}
+
+/* Keep coordinates small for the GPU: every 3 km, shift the world (plane, rings, camera) back to the origin. */
+let origin = [0, 0];
+function recentre() {
+  const dx = Math.round(plane.pos[0] / 100) * 100, dz = Math.round(plane.pos[2] / 100) * 100;
+  const sh = (p) => { p[0] -= dx; p[2] -= dz; };
+  sh(plane.pos); sh(plane.prevPos); sh(prevPos);
+  for (const r of course.rings) sh(r.pos);
+  for (const f of flashes) sh(f.pos);
+  if (missFlash) sh(missFlash.pos);
+  camPos[0] -= dx; camPos[2] += dz; camLook[0] -= dx; camLook[2] += dz;   // camera is kept in GL space (z flipped)
+  if (ringsideSpot) sh(ringsideSpot);
+  origin[0] += dx; origin[1] += dz;
+  rebuildWorld(true);
+}
+
+/* ---------------- Noise ---------------- */
+function hash2(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
+}
+const fbm = (x, y) => vnoise(x, y) * 0.55 + vnoise(x * 2.1 + 17, y * 2.1 - 9) * 0.28 + vnoise(x * 4.3 - 5, y * 4.3 + 31) * 0.17;
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/* ---------------- WebGL ---------------- */
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+if (!gl) { $("nogl").hidden = false; throw new Error("WebGL 2 unavailable"); }
+
+const VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol; layout(location=3) in vec2 aUV;
+uniform mat4 uVP, uM; uniform highp int uMode;
+out vec3 vPos, vNor, vCol; out vec2 vNdc;
+void main() {
+  if (uMode == 3) { gl_Position = vec4(aPos.xy, 0.9999, 1.0); vNdc = aPos.xy; return; }
+  vec4 w = uM * vec4(aPos, 1.0);
+  vPos = w.xyz; vNor = mat3(uM) * aNor; vCol = aCol;
+  gl_Position = uVP * w;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vPos, vNor, vCol; in vec2 vNdc;
+uniform highp int uMode; uniform vec3 uTint, uCam, uSun; uniform float uAlpha; uniform mat4 uInvVP;
+out vec4 o;
+const vec3 TOP = vec3(0.40, 0.61, 0.90), HORIZON = vec3(0.80, 0.87, 0.93), GROUND = vec3(0.50, 0.49, 0.38);
+vec3 sky(vec3 d) { float t = max(d.y, 0.0); return mix(HORIZON, TOP, pow(t, 0.55)); }
+void main() {
+  if (uMode == 3) {
+    vec4 a = uInvVP * vec4(vNdc, 1.0, 1.0);
+    vec3 d = normalize(a.xyz / a.w - uCam);
+    vec3 c = sky(d);
+    float sun = max(dot(d, uSun), 0.0);
+    c += vec3(1.0, 0.92, 0.75) * (pow(sun, 600.0) * 1.5 + pow(sun, 12.0) * 0.12);
+    o = vec4(c, 1.0); return;
+  }
+  vec3 base = vCol * uTint;
+  vec3 n = normalize(vNor);
+  float diff = max(dot(n, uSun), 0.0);
+  vec3 c;
+  float fogScale = 1.0;
+  if (uMode == 2) c = base;                                                    // unlit
+  else if (uMode == 4) { c = base * (0.62 + 0.5 * diff); fogScale = 0.55; }    // glowing rings
+  else if (uMode == 5) {                                                       // clouds: soft, bright, lit from the sun side
+    c = base * (0.78 + 0.3 * diff + 0.08 * n.y);
+    fogScale = 0.7;
+  } else {
+    vec3 amb = mix(GROUND, TOP, n.y * 0.5 + 0.5) * 0.6;
+    c = base * (amb + vec3(1.0, 0.96, 0.88) * diff * 0.85);
+  }
+  float dist = length(vPos - uCam);
+  float fog = 1.0 - exp(-pow(dist * 0.001 * fogScale, 2.0));
+  c = mix(c, HORIZON, fog);
+  o = vec4(pow(c, vec3(1.0 / 1.15)), uAlpha);
+}`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const U = {};
+for (const n of ["uVP", "uM", "uMode", "uTint", "uCam", "uSun", "uAlpha", "uInvVP"]) U[n] = gl.getUniformLocation(prog, n);
+const SUN = norm([0.45, 0.75, -0.35]);
+gl.uniform3fv(U.uSun, SUN);
+
+/* Soft focus: the countryside (sky, fields, trees, clouds) is drawn to a texture, blurred at half size,
+   and laid down first; the plane and rings are then drawn sharp on top, as if the lens were on them. */
+const PVS = `#version 300 es
+layout(location=0) in vec2 aP; out vec2 vUV;
+void main() { vUV = aP * 0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+const PFS = `#version 300 es
+precision highp float;
+in vec2 vUV; uniform sampler2D uA, uB; uniform highp int uPass; uniform vec2 uDir; uniform float uAmount;
+out vec4 o;
+void main() {
+  if (uPass == 0) { o = texture(uA, vUV); return; }
+  if (uPass == 1) {   // 9-tap Gaussian along uDir (in texels), sigma ~ 2
+    const float w[5] = float[5](0.2042, 0.1802, 0.1238, 0.0663, 0.0276);
+    vec4 c = texture(uA, vUV) * w[0];
+    for (int i = 1; i < 5; i++) c += (texture(uA, vUV + uDir * float(i)) + texture(uA, vUV - uDir * float(i))) * w[i];
+    o = c; return;
+  }
+  o = mix(texture(uA, vUV), texture(uB, vUV), uAmount);
+}`;
+const post = gl.createProgram();
+gl.attachShader(post, shader(gl.VERTEX_SHADER, PVS)); gl.attachShader(post, shader(gl.FRAGMENT_SHADER, PFS));
+gl.linkProgram(post);
+if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(post));
+const PU = {};
+for (const n of ["uA", "uB", "uPass", "uDir", "uAmount"]) PU[n] = gl.getUniformLocation(post, n);
+gl.useProgram(post); gl.uniform1i(PU.uA, 0); gl.uniform1i(PU.uB, 1);
+gl.useProgram(prog);
+const fullTri = (() => {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null); return vao;
+})();
+const SOFTNESS = 1.0;          // 0 = sharp scenery, 1 = full soft focus
+const BLUR = 0.5;              // blur width: tap spacing in half-size texels (0.5 is about 2 screen pixels)
+let targets = null;            // { w, h, scene, depth, sceneFb, half: [{ tex, fb }, { tex, fb }] }
+function makeTex(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function ensureTargets(w, h) {
+  if (targets && targets.w === w && targets.h === h) return;
+  if (targets) {
+    gl.deleteTexture(targets.scene); gl.deleteRenderbuffer(targets.depth); gl.deleteFramebuffer(targets.sceneFb);
+    for (const hb of targets.half) { gl.deleteTexture(hb.tex); gl.deleteFramebuffer(hb.fb); }
+  }
+  const scene = makeTex(w, h), depth = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  const sceneFb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, scene, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+  const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
+  const half = [0, 1].map(() => {
+    const tex = makeTex(hw, hh), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { tex, fb };
+  });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  targets = { w, h, hw, hh, scene, depth, sceneFb, half };
+}
+function postPass(pass, srcA, srcB, dir) {
+  gl.uniform1i(PU.uPass, pass);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcA);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, srcB || srcA);
+  if (dir) gl.uniform2fv(PU.uDir, dir);
+  gl.bindVertexArray(fullTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+/** Blur the scenery texture and lay it over the whole screen. */
+function softFocus() {
+  const T = targets, [A, B] = T.half;
+  gl.useProgram(post);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.viewport(0, 0, T.hw, T.hh);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); postPass(0, T.scene);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb); postPass(1, A.tex, null, [BLUR / T.hw, 0]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); postPass(1, B.tex, null, [0, BLUR / T.hh]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, T.w, T.h);
+  gl.uniform1f(PU.uAmount, SOFTNESS);
+  postPass(2, T.scene, A.tex);
+  gl.useProgram(prog);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+/* Geometry is written in Unity's left-handed frame (z forward) and flipped to GL's (z toward the viewer). */
+function Builder() { this.v = []; this.i = []; }
+Builder.prototype.vert = function (p, n, c) { this.v.push(p[0], p[1], -p[2], n[0], n[1], -n[2], c[0], c[1], c[2], 0, 0); return this.v.length / 11 - 1; };
+Builder.prototype.tri = function (a, b, c) { this.i.push(a, b, c); };
+Builder.prototype.quad = function (a, b, c, d) { this.i.push(a, b, c, a, c, d); };
+/** A box in local Unity coordinates (centre, size), flat-shaded */
+Builder.prototype.box = function (cx, cy, cz, sx, sy, sz, col) {
+  const h = [sx / 2, sy / 2, sz / 2];
+  const faces = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+    [[0, -1, 0], [0, 0, -1], [1, 0, 0]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]];
+  for (const [n, a, b] of faces) {
+    const q = [];
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+      q.push(this.vert([cx + (n[0] + a[0] * sa + b[0] * sb) * h[0], cy + (n[1] + a[1] * sa + b[1] * sb) * h[1], cz + (n[2] + a[2] * sa + b[2] * sb) * h[2]], n, col));
+    this.quad(q[0], q[1], q[2], q[3]);
+  }
+  return this;
+};
+function upload(b, dynamic) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(b.v), dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+  const sizes = [3, 3, 3, 2]; let off = 0;
+  for (let k = 0; k < 4; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, sizes[k], gl.FLOAT, false, 44, off); off += sizes[k] * 4; }
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(b.i), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, vb, ib, count: b.i.length };
+}
+function free(m) { if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
+
+/* ---------------- Matrices (column-major) ---------------- */
+function norm(v) { const m = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / m, v[1] / m, v[2] / m]; }
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
+const ident = () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+function translate(x, y, z) { const m = ident(); m[12] = x; m[13] = y; m[14] = z; return m; }
+function scale(s) { const m = ident(); m[0] = m[5] = m[10] = s; return m; }
+function rotZ(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); }
+function perspective(fovy, aspect, n, f) { const t = 1 / Math.tan(fovy / 2); return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); }
+function lookAt(e, c, up) {
+  const z = norm([e[0] - c[0], e[1] - c[1], e[2] - c[2]]), x = norm(cross(up, z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+}
+function invert(m) {
+  const a = m, o = new Float32Array(16);
+  const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5];
+  const b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6], b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12];
+  const b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+  const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+  o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det;
+  o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+  o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det;
+  o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+  o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det;
+  o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+  o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det;
+  o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+  return o;
+}
+const G = (p) => [p[0], p[1], -p[2]];   // Unity point -> GL point
+/** Model matrix for an object built in Unity-local coordinates, with Unity basis vectors right/up/forward at p. */
+function frame(r, u, f, p) {
+  const R = G(r), Up = G(u), F = G(f), P = G(p);
+  return new Float32Array([R[0], R[1], R[2], 0, Up[0], Up[1], Up[2], 0, -F[0], -F[1], -F[2], 0, P[0], P[1], P[2], 1]);
+}
+function ringFrame(pos, normal, s) {
+  const f = normal, side = Math.abs(f[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const r = norm(cross(side, f)), u = cross(f, r);
+  return mul(frame(r, u, f, pos), scale(s));
+}
+
+/* ---------------- The countryside: farmland around the plane, rebuilt as it flies ---------------- */
+const SPAN = 3600, CELL = 20;              // metres of ground drawn, grid spacing
+let world = { ground: null, trees: null, clouds: null };
+let worldCentre = [1e9, 1e9];              // world-space x/z the current ground is centred on
+let grid = null;                           // heights for the shadow
+
+/** Ground height in absolute coordinates (plane space + origin). Rolling, never above ~18 m (rings start at 40). */
+function heightAt(ax, az) {
+  return fbm(ax * 0.0016, az * 0.0016) * 22 + fbm(ax * 0.008 + 40, az * 0.008 - 13) * 3 - 4;
+}
+/** Patchwork fields: rotated plots of wheat, meadow, plough and pasture. */
+const FIELD_COLOURS = [[0.36, 0.55, 0.22], [0.42, 0.6, 0.25], [0.72, 0.64, 0.33], [0.55, 0.46, 0.3], [0.3, 0.48, 0.2], [0.62, 0.66, 0.3], [0.33, 0.5, 0.26]];
+function fieldColour(ax, az) {
+  const a = 0.5 + vnoise(Math.floor(ax / 900), Math.floor(az / 900)) * 0.4;     // plots line up with lanes that wander a bit
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const u = (ax * ca - az * sa) / 140, v = (ax * sa + az * ca) / 95;
+  const fu = Math.floor(u), fv = Math.floor(v);
+  let c = FIELD_COLOURS[Math.floor(hash2(fu, fv) * FIELD_COLOURS.length)];
+  const edge = Math.min(u - fu, 1 - (u - fu), (v - fv) * 1.4, 1.4 * (1 - (v - fv)));
+  const hedge = 1 - smooth(0.0, 0.06, edge);
+  const n = vnoise(ax * 0.05, az * 0.05) * 0.04;
+  c = [c[0] + n, c[1] + n, c[2] + n * 0.5];
+  return [c[0] * (1 - hedge) + 0.2 * hedge, c[1] * (1 - hedge) + 0.33 * hedge, c[2] * (1 - hedge) + 0.15 * hedge];
+}
+
+function rebuildWorld(force) {
+  const cx = Math.round(plane.pos[0] / 200) * 200, cz = Math.round(plane.pos[2] / 200) * 200;
+  if (!force && Math.hypot(cx - worldCentre[0], cz - worldCentre[1]) < 400) return;
+  worldCentre = [cx, cz];
+  for (const k in world) free(world[k]);
+  const ox = origin[0], oz = origin[1];
+  const n = Math.round(SPAN / CELL) + 1, x0 = cx - SPAN / 2, z0 = cz - SPAN / 2;
+  const H = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = heightAt(x0 + i * CELL + ox, z0 + j * CELL + oz);
+  grid = { H, n, x0, z0 };
+
+  let b = new Builder();
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = x0 + i * CELL, z = z0 + j * CELL, h = H[j * n + i];
+    const hl = H[j * n + Math.max(0, i - 1)], hr = H[j * n + Math.min(n - 1, i + 1)];
+    const hd = H[Math.max(0, j - 1) * n + i], hu = H[Math.min(n - 1, j + 1) * n + i];
+    b.vert([x, h, z], norm([hl - hr, 2 * CELL, hd - hu]), fieldColour(x + ox, z + oz));
+  }
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i; b.quad(a, a + 1, a + n + 1, a + n); }
+  world.ground = upload(b);
+
+  // copses and lone trees, on a jittered lattice in absolute space so they stay put between rebuilds
+  b = new Builder();
+  const L = 34, i0 = Math.floor((x0 + ox) / L), i1 = Math.floor((x0 + ox + SPAN) / L), k0 = Math.floor((z0 + oz) / L), k1 = Math.floor((z0 + oz + SPAN) / L);
+  for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
+    const wood = fbm(i * 0.09 + 7, k * 0.09 - 3);
+    if (hash2(i, k) > (wood > 0.25 ? 0.75 : 0.02)) continue;
+    const ax = (i + hash2(i * 3, k)) * L, az = (k + hash2(i, k * 3)) * L;
+    const x = ax - ox, z = az - oz, h = heightAt(ax, az), s = 1.4 + hash2(i + 9, k) * 1.4;
+    const pine = hash2(k, i + 5) < 0.45;
+    const tint = 0.85 + hash2(i, k + 11) * 0.3, leaf = (pine ? [0.16, 0.33, 0.18] : [0.24, 0.42, 0.17]).map((v) => v * tint);
+    b.box(x, h + 1.2 * s, z, 0.5 * s, 2.4 * s, 0.5 * s, [0.36, 0.27, 0.18]);
+    if (pine) cone(b, x, h + 1.6 * s, z, 2.0 * s, 5.0 * s, leaf);
+    else blob(b, x, h + 3.6 * s, z, 2.3 * s, leaf, 0.85);
+  }
+  world.trees = upload(b);
+
+  // fair-weather clouds, well above the course (rings stay under 170 m)
+  b = new Builder();
+  const CL = 420, c0 = Math.floor((x0 + ox - 600) / CL), c1 = Math.floor((x0 + ox + SPAN + 600) / CL);
+  const d0 = Math.floor((z0 + oz - 600) / CL), d1 = Math.floor((z0 + oz + SPAN + 600) / CL);
+  for (let k = d0; k <= d1; k++) for (let i = c0; i <= c1; i++) {
+    if (hash2(i + 101, k - 77) > 0.42) continue;
+    const ax = (i + hash2(i, k + 1)) * CL, az = (k + hash2(i + 1, k)) * CL, y = 240 + hash2(i - 5, k + 5) * 90;
+    const puffs = 4 + Math.floor(hash2(i, k - 9) * 6), size = 20 + hash2(k, i) * 22;
+    for (let p = 0; p < puffs; p++) {
+      const a = hash2(i * 7 + p, k) * Math.PI * 2, d = hash2(i, k * 7 + p) * size * 1.6;
+      const r = size * (0.55 + hash2(p, i + k) * 0.6);
+      blob(b, ax - ox + Math.cos(a) * d, y + hash2(p + 3, k) * size * 0.4, az - oz + Math.sin(a) * d, r, [0.97, 0.97, 0.98], 0.6, 7, 10);
+    }
+  }
+  world.clouds = upload(b);
+}
+
+/** Ground height under a point in plane space, from the drawn grid (so the shadow sits on it). */
+function groundUnder(x, z) {
+  if (!grid) return 0;
+  const { H, n, x0, z0 } = grid;
+  const fx = clamp((x - x0) / CELL, 0, n - 1.001), fz = clamp((z - z0) / CELL, 0, n - 1.001);
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+  const a = H[j * n + i], b = H[j * n + i + 1], c = H[(j + 1) * n + i], d = H[(j + 1) * n + i + 1];
+  return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+}
+
+function cone(b, x, y, z, r, h, col) {
+  const seg = 7, tip = b.vert([x, y + h, z], [0, 1, 0], col.map((v) => v * 1.15));
+  const ring = [];
+  for (let k = 0; k <= seg; k++) { const a = k / seg * Math.PI * 2; ring.push(b.vert([x + Math.cos(a) * r, y, z + Math.sin(a) * r], norm([Math.cos(a), r / h, Math.sin(a)]), col)); }
+  for (let k = 0; k < seg; k++) b.tri(tip, ring[k], ring[k + 1]);
+}
+function blob(b, x, y, z, r, col, squash = 0.85, lat = 5, lon = 8) {
+  const start = b.v.length / 11;
+  for (let i = 0; i <= lat; i++) for (let j = 0; j <= lon; j++) {
+    const th = i / lat * Math.PI, ph = j / lon * Math.PI * 2, n = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+    const k = 1 + vnoise(i * 1.7 + x, j * 1.3 + z) * 0.12;
+    const flat = n[1] < -0.2 ? 0.45 : 1;   // flat-ish bottoms
+    b.vert([x + n[0] * r * k, y + n[1] * r * squash * k * flat, z + n[2] * r * k], n, col.map((v) => v * (0.85 + 0.3 * (n[1] * 0.5 + 0.5))));
+  }
+  for (let i = 0; i < lat; i++) for (let j = 0; j < lon; j++) { const a = start + i * (lon + 1) + j; b.quad(a, a + 1, a + lon + 2, a + lon + 1); }
+}
+
+/* ---------------- The biplane (the same primitive plane as the Unity scene) ---------------- */
+const RED = [0.78, 0.12, 0.1], CREAM = [0.93, 0.88, 0.74], DARK = [0.14, 0.12, 0.11];
+const planeBody = (() => {
+  const b = new Builder()
+    .box(0, 0, 0, 0.9, 0.95, 4.6, RED)
+    .box(0, 0, 2.5, 1.05, 1.05, 0.5, DARK)
+    .box(0, 0.55, -0.3, 0.6, 0.2, 0.9, DARK)
+    .box(0, 1.2, 0.7, 8, 0.12, 1.35, CREAM)
+    .box(0, -0.42, 0.55, 7.2, 0.12, 1.25, CREAM)
+    .box(0, 0.1, -2.25, 2.8, 0.1, 0.9, CREAM)
+    .box(0, 0.7, -2.3, 0.1, 1.1, 0.85, RED);
+  for (const x of [-2.7, 2.7]) for (const z of [0.25, 1.05]) b.box(x, 0.39, z, 0.07, 1.5, 0.07, DARK);
+  for (const x of [-3.6, 3.6]) b.box(x, 1.27, 0.7, 0.6, 0.02, 1.36, RED);   // red wingtips on top
+  for (const x of [-0.7, 0.7]) {
+    b.box(x * 0.8, -0.85, 1.1, 0.06, 0.8, 0.06, DARK);
+    b.box(x, -1.25, 1.1, 0.1, 0.55, 0.55, DARK);
+  }
+  return upload(b);
+})();
+const propeller = upload(new Builder().box(0, 0, 0, 0.18, 2.5, 0.05, DARK).box(0, 0, 0.05, 0.3, 0.3, 0.2, RED));
+const propDisc = (() => {   // the blur of a spinning propeller
+  const b = new Builder(), seg = 24, c = b.vert([0, 0, 0], [0, 0, 1], [0.2, 0.18, 0.16]);
+  const ring = [];
+  for (let k = 0; k <= seg; k++) { const a = k / seg * Math.PI * 2; ring.push(b.vert([Math.cos(a) * 1.25, Math.sin(a) * 1.25, 0], [0, 0, 1], [0.2, 0.18, 0.16])); }
+  for (let k = 0; k < seg; k++) b.tri(c, ring[k], ring[k + 1]);
+  return upload(b);
+})();
+let propAngle = 0;
+const shadow = (() => { const b = new Builder(); const q = [[-4, 0, -3.5], [4, 0, -3.5], [4, 0, 3.5], [-4, 0, 3.5]].map((p) => b.vert(p, [0, 1, 0], [0, 0, 0])); b.quad(q[0], q[1], q[2], q[3]); return upload(b); })();
+
+/* A ring: a torus facing +z, radius 1 (scaled per ring), tube 7% of the radius, as RingCourse.cs builds it. */
+const torus = (() => {
+  const b = new Builder(), segs = 56, sides = 12, R = 1, r = 0.07;
+  for (let i = 0; i <= segs; i++) {
+    const a = i / segs * Math.PI * 2, radial = [Math.cos(a), Math.sin(a), 0];
+    for (let j = 0; j <= sides; j++) {
+      const t = j / sides * Math.PI * 2, n = [radial[0] * Math.cos(t), radial[1] * Math.cos(t), Math.sin(t)];
+      b.vert([radial[0] * R + n[0] * r, radial[1] * R + n[1] * r, n[2] * r], n, [1, 1, 1]);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < sides; j++) { const a = i * (sides + 1) + j, c = a + sides + 1; b.quad(a, c, c + 1, a + 1); }
+  return upload(b);
+})();
+const marker = (() => {   // little diamonds for "its eyes"
+  const b = new Builder(), r = 0.8, P = [[0, r * 1.6, 0], [0, -r * 1.6, 0], [r, 0, 0], [-r, 0, 0], [0, 0, r], [0, 0, -r]];
+  const v = P.map((p) => b.vert(p, norm(p), [1, 1, 1]));
+  for (const [a, c] of [[2, 4], [4, 3], [3, 5], [5, 2]]) { b.tri(v[0], v[a], v[c]); b.tri(v[1], v[c], v[a]); }
+  return upload(b);
+})();
+/** A thin box from a to b (Unity points), for the sight lines */
+function beam(bld, a, c, w, col) {
+  const d = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], L = Math.hypot(d[0], d[1], d[2]) || 1, f = [d[0] / L, d[1] / L, d[2] / L];
+  const side = Math.abs(f[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], r = norm(cross(side, f)), u = cross(f, r);
+  const P = (sr, su, t) => [a[0] + r[0] * sr * w + u[0] * su * w + d[0] * t, a[1] + r[1] * sr * w + u[1] * su * w + d[1] * t, a[2] + r[2] * sr * w + u[2] * su * w + d[2] * t];
+  for (const [n, s1, s2] of [[u, [-1, 1], [1, 1]], [r, [1, 1], [1, -1]], [[-u[0], -u[1], -u[2]], [1, -1], [-1, -1]], [[-r[0], -r[1], -r[2]], [-1, -1], [-1, 1]]]) {
+    const q = [P(s1[0], s1[1], 0), P(s2[0], s2[1], 0), P(s2[0], s2[1], 1), P(s1[0], s1[1], 1)].map((p) => bld.vert(p, n, col));
+    bld.quad(q[0], q[1], q[2], q[3]);
+  }
+}
+let sight = null;
+
+/* ---------------- Camera ---------------- */
+const CAMS = ["Chase", "Wingman", "Ringside", "Orbit"];
+let camMode = 0, snapCamera = true, camPos = [0, 105, 14], camLook = [0, 100, 0], orbitAngle = 0;
+let camUp = [0, 1, 0], camFwd = [0, 0, 1], ringRide = -1;   // ringRide: seconds the ringside camera has sat at this ring
+let showEyes = false;
+
+function pose(alpha) {
+  const pos = v3.lerp(prevPos, plane.pos, alpha);
+  let a = prevRot, b = plane.rot;
+  if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0) b = b.map((x) => -x);
+  const rot = quat.normalize(a.map((x, i) => x + (b[i] - x) * alpha));
+  return { pos, rot, right: quat.rotate(rot, [1, 0, 0]), up: quat.rotate(rot, [0, 1, 0]), fwd: quat.rotate(rot, [0, 0, 1]) };
+}
+
+let ringsideSpot = null;
+function updateCamera(p, dt) {
+  // smoothed heading and up, like BiplaneChaseCamera.cs (leans 35% with the bank)
+  const k = 1 - Math.exp(-3 * dt);
+  const wantUp = norm(v3.lerp([0, 1, 0], p.up, reduceMotion ? 0 : 0.35));
+  camUp = norm(v3.lerp(camUp, wantUp, k));
+  camFwd = norm(v3.lerp(camFwd, p.fwd, k));
+  if (snapCamera) { camUp = wantUp; camFwd = p.fwd; }
+  let want, look, sharp = 5, up = camUp;
+  if (camMode === 0) {
+    want = v3.add(v3.sub(p.pos, v3.scale(camFwd, 15)), v3.scale(camUp, 3.6));
+    look = v3.add(p.pos, v3.scale(p.fwd, 14));
+  } else if (camMode === 1) {
+    const left = norm(cross(camFwd, [0, 1, 0]));   // off the left wing (Unity frame)
+    want = v3.add(v3.add(p.pos, v3.scale(left, 16)), v3.add(v3.scale(camFwd, -5), [0, 2.5, 0]));
+    look = v3.add(p.pos, v3.scale(p.fwd, 6));
+    up = [0, 1, 0]; sharp = 6;
+  } else if (camMode === 2) {
+    // beside the next ring, looking back down the line at the plane as it comes through
+    const r = course.rings[0];
+    if (!ringsideSpot || ringRide === 0) {
+      const side = norm(cross([0, 1, 0], r.normal));
+      ringsideSpot = v3.add(v3.add(r.pos, v3.scale(r.normal, 22)), v3.add(v3.scale(side, r.radius + 9), [0, 3, 0]));
+      snapCamera = true;
+    }
+    ringRide += dt;
+    want = ringsideSpot; look = p.pos; up = [0, 1, 0]; sharp = 20;
+  } else {
+    if (!reduceMotion) orbitAngle += dt * 0.3;
+    const r = 18;
+    want = v3.add(p.pos, [Math.sin(orbitAngle) * r, 4, Math.cos(orbitAngle) * r]);
+    look = p.pos; up = [0, 1, 0]; sharp = 8;
+  }
+  want = G(want); look = G(look);
+  if (snapCamera) { camPos = want.slice(); camLook = look.slice(); snapCamera = false; }
+  const kp = 1 - Math.exp(-sharp * dt), kl = 1 - Math.exp(-sharp * 2 * dt);
+  for (let i = 0; i < 3; i++) { camPos[i] += (want[i] - camPos[i]) * kp; camLook[i] += (look[i] - camLook[i]) * kl; }
+  const g = groundUnder(camPos[0], -camPos[2]) + 3;
+  if (camPos[1] < g) camPos[1] = g;
+  return G(up);
+}
+
+/* ---------------- Drawing ---------------- */
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+}
+function draw(m, M, mode, tint, alpha = 1) {
+  if (!m) return;
+  gl.uniformMatrix4fv(U.uM, false, M); gl.uniform1i(U.uMode, mode);
+  gl.uniform3fv(U.uTint, tint); gl.uniform1f(U.uAlpha, alpha);
+  gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+}
+const skyTri = (() => { const b = new Builder(); b.vert([-1, -1, 0], [0, 0, 0], [0, 0, 0]); b.vert([3, -1, 0], [0, 0, 0], [0, 0, 0]); b.vert([-1, 3, 0], [0, 0, 0], [0, 0, 0]); b.tri(0, 1, 2); return upload(b); })();
+const ONE = [1, 1, 1], I4 = ident();
+const GOLD = [1.0, 0.76, 0.16], WHITE = [0.97, 0.97, 1.0], MISS = [0.85, 0.2, 0.15];
+
+function render(alpha, dt) {
+  resize();
+  const p = pose(alpha);
+  const up = updateCamera(p, dt);
+  const P = perspective(58 * Math.PI / 180, canvas.width / canvas.height, 0.5, 4000);
+  const V = lookAt(camPos, camLook, up), VP = mul(P, V);
+  gl.uniformMatrix4fv(U.uVP, false, VP);
+  gl.uniformMatrix4fv(U.uInvVP, false, invert(VP));
+  gl.uniform3fv(U.uCam, camPos);
+
+  // 1. the countryside, into a texture (with the plane's shadow on the fields)
+  ensureTargets(canvas.width, canvas.height);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, targets.sceneFb);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.8, 0.87, 0.93, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.depthMask(false); draw(skyTri, I4, 3, ONE); gl.depthMask(true);
+  draw(world.ground, I4, 0, ONE);
+  draw(world.trees, I4, 0, ONE);
+  draw(world.clouds, I4, 5, ONE);
+  const gy = groundUnder(p.pos[0], p.pos[2]), height = p.pos[1] - gy;
+  const h = headingOf(p.fwd);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-4, -4);
+  draw(shadow, frame(dirFrom(h + 90, 0), [0, 1, 0], dirFrom(h, 0), [p.pos[0], gy + 0.3, p.pos[2]]), 2, ONE, clamp(0.35 - height / 450, 0.04, 0.35));
+  gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND);
+
+  // 2. blurred onto the screen; 3. the scenery again, depth only, so it can still hide rings behind hills and clouds
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  softFocus();
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.colorMask(false, false, false, false);
+  draw(world.ground, I4, 0, ONE);
+  draw(world.trees, I4, 0, ONE);
+  draw(world.clouds, I4, 5, ONE);
+  gl.colorMask(true, true, true, true);
+
+  // 4. the sharp things: plane, rings, sight lines
+
+  // the plane
+  const M = frame(p.right, p.up, p.fwd, p.pos);
+  draw(planeBody, M, 0, ONE);
+  draw(propeller, mul(mul(M, translate(0, 0, -2.8)), rotZ(propAngle)), 0, ONE);
+
+  // rings: the current one gold, the ones after it white, fainter further down the line
+  const rings = course.rings;
+  for (let i = 0; i < rings.length; i++) {
+    const r = rings[i];
+    if (i === 0) draw(torus, ringFrame(r.pos, r.normal, r.radius), 4, GOLD);
+  }
+
+  // see-through things last, far to near: upcoming rings, flashes, shadow, propeller blur, sight lines
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  for (let i = rings.length - 1; i >= 1; i--) {
+    const r = rings[i];
+    const a = showEyes ? (i < 3 ? 0.95 : 0.25) : Math.max(0.35, 0.95 - (i - 1) * 0.13);
+    draw(torus, ringFrame(r.pos, r.normal, r.radius), 4, i < 3 && showEyes ? [1.0, 0.92, 0.6] : WHITE, a);
+  }
+  for (const f of flashes) {
+    const t = f.t / 0.5;
+    draw(torus, ringFrame(f.pos, f.normal, f.radius * (1 + t * 0.35)), 4, f.centre > 0.6 ? [1.0, 0.9, 0.45] : GOLD, (1 - t) * (1 - t) * 0.9);
+  }
+  if (missFlash) draw(torus, ringFrame(missFlash.pos, missFlash.normal, missFlash.radius), 4, MISS, 1 - missFlash.t / 1.2);
+
+  gl.depthMask(false);
+  draw(propDisc, mul(M, translate(0, 0, -2.85)), 2, ONE, 0.18);
+
+  if (showEyes) {
+    free(sight);
+    const b = new Builder();
+    for (let i = 0; i < 3; i++) beam(b, p.pos, rings[i].pos, 0.12, [1.0, 0.85, 0.3]);
+    sight = upload(b, true);
+    draw(sight, I4, 2, ONE, 0.55);
+    const spin = reduceMotion ? 0 : performance.now() / 600;
+    for (let i = 0; i < 3; i++) {
+      const q = G(rings[i].pos);
+      const s = (1 - i * 0.2) * (0.9 + 0.1 * Math.sin(performance.now() / 180));
+      draw(marker, mul(mul(translate(q[0], q[1], q[2]), rotZ(spin)), scale(s)), 2, [1.0, 0.8, 0.15]);
+    }
+  }
+  gl.depthMask(true); gl.disable(gl.BLEND);
+}
+
+/* ---------------- Gauge ---------------- */
+let gaugeTimer = 0;
+function updateGauge(dt) {
+  gaugeTimer -= dt; if (gaugeTimer > 0) return; gaugeTimer = 0.08;
+  $("kmh").textContent = Math.round(plane.speed * 3.6);
+  $("alt").textContent = Math.max(0, Math.round(plane.pos[1]));
+  const bar = (el, v) => { el.style.left = v >= 0 ? "50%" : `${50 + v * 50}%`; el.style.width = `${Math.abs(v) * 50}%`; };
+  bar($("pitchbar"), clamp(plane.elevator, -1, 1));
+  bar($("rollbar"), clamp(plane.aileron, -1, 1));
+  const t = $("thrbar"); t.style.left = "0"; t.style.width = `${clamp(plane.throttle, 0, 1) * 100}%`;
+}
+
+/* ---------------- Controls and loop ---------------- */
+$("new").addEventListener("click", newSky);
+$("course").addEventListener("click", (e) => {
+  courseIdx = (courseIdx + 1) % COURSES.length;
+  e.currentTarget.textContent = `Course: ${COURSES[courseIdx][0]}`;
+  // switch from the next ring on, without stopping
+  course = makeCourse(COURSES[courseIdx][1], course.rng, SHOWN);
+  startCourse(course, plane);
+  steps = 0; streak = 0; ringRide = camMode === 2 ? 0 : -1;
+  setStatus(`${COURSES[courseIdx][0]} course`);
+});
+$("cam").addEventListener("click", (e) => {
+  camMode = (camMode + 1) % CAMS.length;
+  e.currentTarget.textContent = `Camera: ${CAMS[camMode]}`;
+  ringRide = camMode === 2 ? 0 : -1;
+  snapCamera = true;
+});
+$("eyes").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); });
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (e.code === "KeyN") newSky();
+  if (e.code === "KeyK") $("course").click();
+  if (e.code === "KeyC") $("cam").click();
+  if (e.code === "KeyE") $("eyes").click();
+});
+
+newSky();
+let last = performance.now(), acc = 0;
+function frameLoop(now) {
+  const dt = Math.min(0.25, (now - last) / 1000); last = now; acc += dt;
+  while (acc >= DT) { tick(); acc -= DT; }
+  for (const f of flashes) f.t += dt;
+  flashes = flashes.filter((f) => f.t < 0.5);
+  if (missFlash) { missFlash.t += dt; if (missFlash.t > 1.2) missFlash = null; }
+  rebuildWorld(false);
+  render(acc / DT, dt);
+  updateGauge(dt);
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+setTimeout(() => { $("hint").style.opacity = "0"; }, 12000);
+</script>
+</body>
+</html>

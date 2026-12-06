@@ -333,6 +333,24 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch it drive; New road lays a fresh one. Camera switches between chase, drone and orbit, and Its eyes shows the six points it steers by.",
     },
   },
+  biplane: {
+    id: "biplane",
+    title: "Biplane",
+    catalogue: "unity_ml-agents_exhibits · Biplane",
+    medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
+    art: "biplane",
+    tag: "Trained agent, WebGL",
+    label: [
+      "A red and cream biplane on a course of rings that never ends. Each ring is laid down off the one before, turning up to seventy degrees and climbing or diving, and the plane sees only the next three: where they are and which way they face, along with its own speed and which way is up. It flies by pitch, roll and throttle alone; banking is what turns it. There are no colliders, so a wingtip through the hoop still counts.",
+      "It learned in five lessons, from wide rings dead ahead to small ones round hard bends, and was paid for every ring, a little more for the middle. Nobody asked it to hurry, but more rings a minute meant more pay, so it found full throttle on its own and flies at about 140 km/h. In testing it flew 300 minutes of the hardest course, 11,451 rings, without missing one.",
+      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: 27 numbers in, two layers of 256, and three numbers out, ten times a second. The fields, trees and clouds are scenery, drawn a little soft as if the lens were on the plane; it has never seen them.",
+    ],
+    play: {
+      src: "/games/biplane/index.html",
+      title: "Biplane",
+      needs: "Watch it fly; New sky starts over and Course steps through the five lessons. Camera switches between chase, wingman, ringside and orbit, and Its eyes shows the three rings it sees.",
+    },
+  },
 };
 
 export const GALLERIES: Gallery[] = [
@@ -368,7 +386,7 @@ export const GALLERIES: Gallery[] = [
     number: "04",
     name: "AI Playground",
     summary: "Small agents, trained at home with Unity ML-Agents.",
-    works: [null, null, "chameleon", "cube-guy", "doom-clone", "infinite-road"],
+    works: [null, "biplane", "chameleon", "cube-guy", "doom-clone", "infinite-road"],
     plinths: [2],
     plan: { x: 310, y: 160, w: 270, h: 120 },
   },
