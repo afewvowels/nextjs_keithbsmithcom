@@ -7,6 +7,10 @@
  * (the plinth's object space, see objectSpace in lib/room.ts) and the base fills the 16
  * units below it, down to the plinth top. The snow, the shake and the wobble are CSS
  * (.globe-svg in app/globals.css), so prefers-reduced-motion stills them.
+ *
+ * Snow falls only in snow season (November through February, by the visitor's own date).
+ * The rest of the year it lies settled in the globe, and a shake still throws it up to
+ * drift back down, the way a real snowglobe on a shelf in July would.
  */
 
 import { ART } from "./art";
@@ -25,6 +29,15 @@ function rng(seed: number) {
 
 const n1 = (v: number) => v.toFixed(1);
 
+/** Snow season: November through February. `?snow=1` or `?snow=0` in the URL overrides it */
+export function snowSeason(now = new Date()): boolean {
+  if (typeof window !== "undefined") {
+    const q = new URLSearchParams(window.location.search).get("snow");
+    if (q === "1" || q === "0") return q === "1";
+  }
+  return [10, 11, 0, 1].includes(now.getMonth());
+}
+
 export type GlobeOptions = {
   /** Unique within the page (used for clip-path ids) */
   id: string;
@@ -42,7 +55,7 @@ export function globeSvg({ id, seed, art, label }: GlobeOptions): string {
     const x = 6 + r() * 88;
     const size = 0.7 + r() * 1.1;
     const fall = 5 + r() * 5;
-    /* --y: where it rests when motion is reduced; --dx: drift on the way down;
+    /* --y: where it hangs when motion is reduced in season; --dx: drift on the way down;
        --bx/--by: where a shake throws it; --bt: how long that takes */
     const v = {
       "--y": n1(8 + r() * 66) + "px",
@@ -65,7 +78,7 @@ export function globeSvg({ id, seed, art, label }: GlobeOptions): string {
       ? `<text x="50" y="50" text-anchor="middle" font-size="8.5" letter-spacing="1" fill="#6e6a62">${label}</text>`
       : "";
 
-  return `<svg class="globe-svg" viewBox="0 0 100 116" aria-hidden="true"><g class="gl">
+  return `<svg class="globe-svg${snowSeason() ? " snowing" : ""}" viewBox="0 0 100 116" aria-hidden="true"><g class="gl">
     <clipPath id="gc-${id}"><circle cx="50" cy="50" r="47.5"/></clipPath>
     <circle class="glass" cx="50" cy="50" r="47.5"/>
     <g clip-path="url(#gc-${id})">

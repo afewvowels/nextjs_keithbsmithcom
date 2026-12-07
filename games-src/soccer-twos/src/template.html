@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soccer Twos</title>
+<style>
+  /* Soccer Twos: two against two, one shared trained brain. Museum chrome over a pitch drawn in perspective. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; --blue: #2973f2; --purple: #9940d9; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#pitch { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: pointer; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #score .bl { color: var(--blue); font-weight: 700; } #score .pu { color: var(--purple); font-weight: 700; }
+  #score .clock { color: var(--soft); margin: 0 10px; }
+  #eyes { right: 14px; top: 58px; padding: 8px 10px; border-radius: 10px; background: rgba(253, 252, 249, 0.92);
+    border: 1px solid var(--ink); pointer-events: none; width: 168px; font-variant-numeric: tabular-nums; }
+  #eyes .who { font-weight: 700; font-size: 13px; }
+  #eyes .cap { font-size: 11px; color: var(--soft); margin: 2px 0 6px; line-height: 1.3; }
+  #eyes .g { font-size: 11px; color: var(--ink); margin-top: 6px; font-weight: 700; }
+  #eyes .row { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 11px; color: var(--soft); }
+  #eyes .row span { width: 48px; }
+  #eyes .p { flex: 1; height: 7px; border-radius: 2px; background: rgba(42, 40, 37, 0.12); position: relative; overflow: hidden; }
+  #eyes .p i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+  #eyes .h { font-size: 11px; color: var(--soft); margin-top: 8px; }
+  #eyes .key { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 10.5px; color: var(--soft); margin-top: 6px; }
+  #eyes .key i { display: inline-block; width: 9px; height: 3px; vertical-align: middle; margin-right: 3px; border-radius: 1px; }
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 74px; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  #goal { left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.9); font-size: 44px; font-weight: 700; letter-spacing: 0.02em;
+    padding: 6px 26px; border-radius: 14px; opacity: 0; transition: opacity 0.25s, transform 0.25s; pointer-events: none; }
+  #goal.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  @media (max-width: 900px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+    .hint { bottom: 120px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    #eyes { display: none !important; }
+    #goal { font-size: 32px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="pitch" tabindex="0" aria-label="Seen from the stand: a small walled football pitch where two blue cubes play two purple cubes. All four are driven by the same trained agent, chasing, kicking and sometimes chipping a white ball toward the other team's goal."></canvas>
+<div class="ui top">
+  <div class="plaque"><b>Soccer Twos</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score" aria-live="polite"></div>
+</div>
+<div class="ui plaque" id="goal" aria-hidden="true">GOAL!</div>
+<div class="ui" id="eyes" aria-hidden="true">
+  <div class="who" id="who">Blue A</div>
+  <div class="cap">Its 14 rays, and a compass to the ball (dashed). How sure it is of each choice, ten times a second:</div>
+  <div class="g">Run</div>
+  <div class="row"><span>stand</span><div class="p"><i id="p00"></i></div></div>
+  <div class="row"><span>forward</span><div class="p"><i id="p01"></i></div></div>
+  <div class="row"><span>back</span><div class="p"><i id="p02"></i></div></div>
+  <div class="g">Sidestep</div>
+  <div class="row"><span>none</span><div class="p"><i id="p10"></i></div></div>
+  <div class="row"><span>right</span><div class="p"><i id="p11"></i></div></div>
+  <div class="row"><span>left</span><div class="p"><i id="p12"></i></div></div>
+  <div class="g">Turn</div>
+  <div class="row"><span>straight</span><div class="p"><i id="p20"></i></div></div>
+  <div class="row"><span>left</span><div class="p"><i id="p21"></i></div></div>
+  <div class="row"><span>right</span><div class="p"><i id="p22"></i></div></div>
+  <div class="g">Kick</div>
+  <div class="row"><span>ground</span><div class="p"><i id="p30"></i></div></div>
+  <div class="row"><span>chip</span><div class="p"><i id="p31"></i></div></div>
+  <div class="key"><span><i style="background:#fff"></i>ball</span><span><i style="background:#e0b23a"></i>their goal</span>
+    <span><i style="background:#e5484d"></i>own goal</span><span><i style="background:#8a8f99"></i>wall</span>
+    <span><i style="background:#6fd08c"></i>teammate</span><span><i style="background:#ff8a3d"></i>opponent</span></div>
+  <div class="h" id="brainlabel"></div>
+</div>
+<p class="ui hint" id="hint">Four cubes, one shared brain, trained by playing against itself. Running into the ball kicks it; the brain also chooses when to chip it over someone&rsquo;s head. Click a player to see what it sees.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="new">New match</button>
+  <button id="you" aria-pressed="false">You play</button>
+  <button id="dice" aria-pressed="false">Brain: sure</button>
+  <button id="cam">Camera: stand</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="eyesbtn" aria-pressed="true">Its eyes</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAIN_Q = "%%BRAIN_Q%%";
+const BRAIN_S = "%%BRAIN_S%%";
+const BRAIN_LABEL = "%%BRAIN_LABEL%%";
+const decide = decodeBrain(BRAIN_Q, BRAIN_S, atob);
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const params = new URLSearchParams(location.search);
+
+/* ---------------- Match state ---------------- */
+const NAMES = ["Blue A", "Blue B", "Purple A", "Purple B"];
+const TEAM_COL = ["#2973f2", "#9940d9"];
+const world = new SoccerWorld((Math.random() * 2 ** 31) | 0);
+const stacks = [0, 1, 2, 3].map(() => new Stack());
+const probs = [0, 1, 2, 3].map(() => BRANCHES.map((n) => new Float64Array(n).fill(1 / n)));
+const prev = { agents: world.agents.map(() => ({ x: 0, y: 0, h: 0 })), ball: { x: 0, y: 0, z: 0 } };
+const dice = mulberry32((Math.random() * 2 ** 31) | 0);
+let score = [0, 0], selected = 0, human = -1, sampled = params.get("dice") === "1", showEyes = true;
+let paused = false, speedIdx = 0, camIdx = 0, pauseUntil = 0, lastGoal = "";
+const SPEEDS = [1, 2, 4], CAMS = ["stand", "overhead", "follow"];
+let ballSpin = 0;
+
+function kickoff() {
+  world.reset();
+  for (const s of stacks) s.reset();
+  snapshot();
+}
+function newMatch() { score = [0, 0]; kickoff(); setStatus("Kick-off"); drawScore(); }
+function snapshot() {
+  world.agents.forEach((a, i) => { prev.agents[i].x = a.x; prev.agents[i].y = a.y; prev.agents[i].h = a.h; });
+  prev.ball.x = world.ball.x; prev.ball.y = world.ball.y; prev.ball.z = world.ball.z;
+}
+
+/* ---------------- Human player ---------------- */
+const keys = new Set();
+function humanAction() {
+  const k = (c) => keys.has(c);
+  const fwd = k("KeyW") || k("ArrowUp") ? 1 : k("KeyS") || k("ArrowDown") ? 2 : 0;
+  const lat = k("KeyE") ? 1 : k("KeyQ") ? 2 : 0;
+  const turn = k("KeyA") || k("ArrowLeft") ? 1 : k("KeyD") || k("ArrowRight") ? 2 : 0;
+  const kick = k("ShiftLeft") || k("ShiftRight") ? 1 : 0;
+  return [fwd, lat, turn, kick];
+}
+
+/* ---------------- One physics step (50 a second), decisions every 5 ---------------- */
+function step() {
+  if (world.steps % 5 === 0) {
+    for (let i = 0; i < 4; i++) {
+      const obs = stacks[i].push(world, i);
+      if (i === human) continue;
+      const a = decide(obs, sampled ? dice : null);
+      decide.probs.forEach((p, k) => probs[i][k].set(p));
+      world.setAction(i, ...a);
+    }
+  }
+  if (human >= 0) world.setAction(human, ...humanAction());
+  snapshot();
+  const s = world.step();
+  const b = world.ball;
+  ballSpin += Math.hypot(b.vx, b.vy) * P.dt / P.ballR;
+  if (s >= 0) {
+    score[s]++;
+    const t = world.steps * P.dt;
+    lastGoal = `${s === 0 ? "Blue" : "Purple"} scores after ${t.toFixed(1)} s`;
+    setStatus(lastGoal);
+    flashGoal(s);
+    drawScore();
+    pauseUntil = performance.now() + (reduceMotion ? 900 : 1600);
+    goalBall = { x: b.x, y: b.y, z: b.z, side: s };
+    return;
+  }
+  if (world.timeUp()) { setStatus("100 seconds and no goal: kick-off again"); kickoff(); }
+}
+let goalBall = null, flash = 0, flashSide = -1;
+function flashGoal(s) {
+  flash = 1; flashSide = s === 0 ? 1 : 0; // the goal it went into
+  const g = $("goal"); g.textContent = "GOAL!"; g.style.color = TEAM_COL[s];
+  g.classList.add("on"); setTimeout(() => g.classList.remove("on"), 1300);
+}
+
+/* ---------------- Camera and projection ---------------- */
+const canvas = $("pitch"), ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+const cam = { pos: [0, 24, -20], tgt: [0, 0, -1], fl: 1, cx: 0, cy: 0, basis: null };
+let camPos = null, camTgt = null;
+function resize() {
+  DPR = Math.min(2, devicePixelRatio || 1);
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+}
+addEventListener("resize", resize);
+function wantedCamera() {
+  const aspect = W / Math.max(1, H), fit = Math.max(1, 1.75 / aspect);
+  const b = world.ball;
+  if (CAMS[camIdx] === "overhead") return { pos: [0, 42 * fit, -6 * fit], tgt: [0, 0, -0.5] };
+  if (CAMS[camIdx] === "follow") {
+    const fx = human >= 0 ? world.agents[human].x : b.x, fy = human >= 0 ? world.agents[human].y : b.y;
+    const tx = Math.max(-14, Math.min(14, fx)), tz = Math.max(-7, Math.min(7, fy));
+    return { pos: [tx, 13 * Math.sqrt(fit), tz - 15 * Math.sqrt(fit)], tgt: [tx, 0, tz - 1] };
+  }
+  return { pos: [0, 26 * fit, -25 * fit], tgt: [0, 0, -2.6] };
+}
+function updateCamera(dt) {
+  const want = wantedCamera();
+  if (!camPos || reduceMotion) { camPos = want.pos.slice(); camTgt = want.tgt.slice(); }
+  const k = 1 - Math.exp(-(CAMS[camIdx] === "follow" ? 4 : 3) * dt);
+  for (let i = 0; i < 3; i++) { camPos[i] += (want.pos[i] - camPos[i]) * k; camTgt[i] += (want.tgt[i] - camTgt[i]) * k; }
+  const f = norm(sub(camTgt, camPos));
+  const r = norm(cross([0, 1, 0], f)), u = cross(f, r);
+  cam.basis = [r, u, f]; cam.pos = camPos;
+  cam.fl = (H * DPR / 2) / Math.tan((42 * Math.PI / 180) / 2);
+  cam.cx = W * DPR / 2; cam.cy = H * DPR * 0.5;
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** world (x along the pitch, height, y across) -> [sx, sy, depth] in canvas pixels */
+function proj(x, h, y) {
+  const d = [x - cam.pos[0], h - cam.pos[1], y - cam.pos[2]];
+  const [r, u, f] = cam.basis;
+  const z = Math.max(0.05, dot(d, f));
+  return [cam.cx + dot(d, r) * cam.fl / z, cam.cy - dot(d, u) * cam.fl / z, z];
+}
+function poly(pts, fill, stroke, lw) {
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+}
+const groundQuad = (x0, y0, x1, y1, h = 0) => [proj(x0, h, y0), proj(x1, h, y0), proj(x1, h, y1), proj(x0, h, y1)];
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(v * k))));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+const LIGHT = norm([-0.45, 0.8, -0.4]);
+
+/* ---------------- Drawing ---------------- */
+const L = P.halfL, Wd = P.halfW, GH = P.goalHalf, GD = P.goalDepth;
+function drawGround() {
+  ctx.fillStyle = "#2b2f3a"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  poly(groundQuad(-L - GD - 1.5, -Wd - 1.5, L + GD + 1.5, Wd + 1.5, -0.01), "#3a7a38");
+  const n = 8, sw = 2 * L / n;
+  for (let i = 0; i < n; i++) poly(groundQuad(-L + i * sw, -Wd, -L + (i + 1) * sw, Wd), i % 2 ? "#4a9a46" : "#55a851");
+  for (const s of [-1, 1]) poly(groundQuad(Math.min(s * L, s * (L + GD)), -GH, Math.max(s * L, s * (L + GD)), GH), "#4a9a46");
+  // lines
+  const lw = Math.max(1, cam.fl / 900);
+  ctx.lineCap = "round";
+  const line = (pts) => { ctx.beginPath(); pts.forEach((p, i) => { const q = proj(p[0], 0.01, p[1]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = lw * 1.6; ctx.stroke(); };
+  line([[-L, -Wd], [L, -Wd], [L, Wd], [-L, Wd], [-L, -Wd]]);
+  line([[0, -Wd], [0, Wd]]);
+  const circ = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * 2 * Math.PI; circ.push([3 * Math.cos(a), 3 * Math.sin(a)]); }
+  line(circ);
+  for (const s of [-1, 1]) line([[s * L, -6], [s * (L - 5), -6], [s * (L - 5), 6], [s * L, 6]]);
+}
+// walls: the world's own segments, so what you see is what they bounce off
+const WALL_H = 1;
+function wallItems() {
+  const items = [];
+  for (const s of WALLS) {
+    const mx = (s.ax + s.bx) / 2, my = (s.ay + s.by) / 2;
+    let nx = s.by - s.ay, ny = -(s.bx - s.ax); const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+    if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; }
+    const near = nx * (cam.pos[0] - mx) + ny * (cam.pos[2] - my) > 0;
+    items.push({ near, draw: () => drawWall(s, nx, ny) });
+  }
+  return items;
+}
+function drawWall(s, nx, ny) {
+  const t = 0.3, ox = nx * t, oy = ny * t;
+  const lit = flash > 0 && s.goal === flashSide && Math.abs(s.ax - s.bx) < 0.01;
+  const top = [proj(s.ax, WALL_H, s.ay), proj(s.bx, WALL_H, s.by), proj(s.bx + ox, WALL_H, s.by + oy), proj(s.ax + ox, WALL_H, s.ay + oy)];
+  const face = [proj(s.ax, 0, s.ay), proj(s.bx, 0, s.by), proj(s.bx, WALL_H, s.by), proj(s.ax, WALL_H, s.ay)];
+  const k = 0.75 + 0.25 * Math.max(0, -(nx * LIGHT[0] + ny * LIGHT[2]));
+  const base = s.goal < 0 ? "#d3d6dd" : TEAM_COL[s.goal];
+  poly(face, lit ? `rgba(255,255,255,${0.5 + 0.5 * flash})` : shade(base, (s.goal < 0 ? 1 : 0.85) * k), "rgba(42,40,37,0.35)", 1);
+  poly(top, "#eef0f4", "rgba(42,40,37,0.35)", 1);
+  // glass boards up to 3 m: barely there, with a rail on top
+  const g0 = proj(s.ax, WALL_H, s.ay), g1 = proj(s.bx, WALL_H, s.by), g2 = proj(s.bx, 3, s.by), g3 = proj(s.ax, 3, s.ay);
+  if (s.goal < 0) {
+    poly([g0, g1, g2, g3], "rgba(200,225,255,0.035)");
+    ctx.beginPath(); ctx.moveTo(g3[0], g3[1]); ctx.lineTo(g2[0], g2[1]); ctx.strokeStyle = "rgba(220,235,255,0.22)"; ctx.lineWidth = 1; ctx.stroke();
+  }
+}
+function goalFrame(side, part) {
+  const x = side * L, bar = P.crossbar;
+  const col = "#f4f4f2";
+  const p = (y, h) => proj(x, h, y);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, cam.fl / 280);
+  if (part === "posts") {
+    for (const y of [-GH, GH]) { const a = p(y, 0), b = p(y, bar); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    const a = p(-GH, bar), b = p(GH, bar); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  } else {
+    // net roof and the glass over the bar, faint
+    poly([proj(x, bar, -GH), proj(x + side * GD, bar, -GH), proj(x + side * GD, bar, GH), proj(x, bar, GH)], "rgba(255,255,255,0.08)", "rgba(255,255,255,0.3)", 1);
+  }
+}
+function boxFaces(cx, cy, h0, h1, half, yaw, colHex, extra) {
+  // a cube standing on the grass, turned to yaw (heading), faces culled and shaded
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  const corner = (fx, rx, hh) => [cx + s * fx * half + c * rx * half, hh, cy + c * fx * half - s * rx * half];
+  const faces = [
+    { n: [s, 0, c], pts: [[1, -1, 0], [1, 1, 0], [1, 1, 1], [1, -1, 1]], front: true },
+    { n: [-s, 0, -c], pts: [[-1, 1, 0], [-1, -1, 0], [-1, -1, 1], [-1, 1, 1]] },
+    { n: [c, 0, -s], pts: [[1, 1, 0], [-1, 1, 0], [-1, 1, 1], [1, 1, 1]] },
+    { n: [-c, 0, s], pts: [[-1, -1, 0], [1, -1, 0], [1, -1, 1], [-1, -1, 1]] },
+    { n: [0, 1, 0], pts: [[1, -1, 1], [1, 1, 1], [-1, 1, 1], [-1, -1, 1]] },
+  ];
+  for (const f of faces) {
+    const w = f.pts.map(([fx, rx, t]) => corner(fx, rx, t ? h1 : h0));
+    const mid = w.reduce((a, p) => [a[0] + p[0] / 4, a[1] + p[1] / 4, a[2] + p[2] / 4], [0, 0, 0]);
+    if (dot(f.n, sub(cam.pos, mid)) <= 0) continue;
+    const k = 0.62 + 0.38 * Math.max(0, dot(f.n, LIGHT));
+    poly(w.map((p) => proj(p[0], p[1], p[2])), shade(colHex, k), "rgba(20,20,26,0.55)", 1);
+    if (f.front && extra) extra(corner);
+  }
+}
+function drawPlayer(i, x, y, h) {
+  const a = world.agents[i], half = 0.44;
+  // shadow
+  const sh = groundQuad(x - 0.55, y - 0.55, x + 0.55, y + 0.55, 0.005);
+  poly(sh, "rgba(0,0,0,0.18)");
+  if (i === selected && showEyes) {
+    ctx.beginPath();
+    for (let k = 0; k <= 32; k++) { const t = k / 32 * 2 * Math.PI, p = proj(x + 0.8 * Math.cos(t), 0.02, y + 0.8 * Math.sin(t)); k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  if (i === human) {
+    const p = proj(x, 1.35, y);
+    ctx.fillStyle = "#fdfcf9"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(p[0], p[1] + 8); ctx.lineTo(p[0] - 7, p[1] - 4); ctx.lineTo(p[0] + 7, p[1] - 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  boxFaces(x, y, 0, 0.88, half, h, TEAM_COL[a.team], (corner) => {
+    // eyes and boot on the front face
+    for (const ex of [-0.42, 0.42]) {
+      const q = [corner(1.01, ex - 0.15, 0.6), corner(1.01, ex + 0.15, 0.6), corner(1.01, ex + 0.15, 0.82), corner(1.01, ex - 0.15, 0.82)];
+      poly(q.map((p) => proj(p[0], p[1], p[2])), "#16161a");
+    }
+    const bq = [corner(1.02, -0.8, 0.02), corner(1.02, 0.8, 0.02), corner(1.02, 0.8, 0.22), corner(1.02, -0.8, 0.22)];
+    poly(bq.map((p) => proj(p[0], p[1], p[2])), "#16161a");
+  });
+}
+function drawBall(x, y, z) {
+  const r = P.ballR;
+  // shadow on the grass: smaller and fainter the higher it flies
+  const k = Math.max(0.35, 1 - z / 4);
+  ctx.beginPath();
+  for (let t = 0; t <= 24; t++) { const a = t / 24 * 2 * Math.PI, p = proj(x + r * k * Math.cos(a), 0.006, y + r * k * Math.sin(a)); t ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+  ctx.fillStyle = `rgba(0,0,0,${0.32 * k})`; ctx.fill();
+  const c = proj(x, z + r, y), e = proj(x, z + 2 * r, y), rad = Math.max(2, Math.abs(c[1] - e[1]) * 1.02, r * cam.fl / c[2]);
+  const g = ctx.createRadialGradient(c[0] - rad * 0.35, c[1] - rad * 0.4, rad * 0.1, c[0], c[1], rad);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#c9cbd2");
+  ctx.beginPath(); ctx.arc(c[0], c[1], rad, 0, 2 * Math.PI); ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = "rgba(20,20,26,0.6)"; ctx.lineWidth = 1; ctx.stroke();
+  // patches that turn as it rolls
+  ctx.save(); ctx.beginPath(); ctx.arc(c[0], c[1], rad, 0, 2 * Math.PI); ctx.clip();
+  ctx.fillStyle = "#1c1c22";
+  for (let k2 = 0; k2 < 3; k2++) {
+    const a = ballSpin + k2 * 2.1, px = c[0] + Math.cos(a) * rad * 0.55, py = c[1] + Math.sin(a * 0.7 + k2) * rad * 0.45;
+    ctx.beginPath(); ctx.arc(px, py, rad * 0.24, 0, 2 * Math.PI); ctx.fill();
+  }
+  ctx.restore();
+}
+const RAY_COL = ["#ffffff", "#e5484d", "#e0b23a", "#8a8f99", "#6fd08c", "#ff8a3d"];
+function drawEyes(x, y) {
+  const a = world.agents[selected];
+  const ray = (hh, n, deg) => {
+    const delta = deg / n * Math.PI / 180;
+    for (let r = 0; r <= 2 * n; r++) {
+      const off = r === 0 ? 0 : (r % 2 ? 1 : -1) * Math.ceil(r / 2) * delta;
+      const hit = world.raycast(selected, hh + off);
+      const d = hit.frac * P.rayLength, ang = hh + off;
+      const p0 = proj(x + Math.sin(ang) * 0.5, 0.45, y + Math.cos(ang) * 0.5), p1 = proj(x + Math.sin(ang) * d, 0.45, y + Math.cos(ang) * d);
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
+      ctx.strokeStyle = hit.tag >= 0 ? RAY_COL[hit.tag] : "rgba(255,255,255,0.18)";
+      ctx.globalAlpha = hit.tag >= 0 ? 0.85 : 1; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1;
+      if (hit.tag >= 0) { ctx.beginPath(); ctx.arc(p1[0], p1[1], 2.5, 0, 2 * Math.PI); ctx.fillStyle = RAY_COL[hit.tag]; ctx.fill(); }
+    }
+  };
+  ray(a.h, P.fwdRays, P.fwdDeg);
+  ray(a.h + Math.PI, P.backRays, P.backDeg);
+  // the ball compass
+  const b = world.ball, p0 = proj(x, 0.05, y), p1 = proj(b.x, 0.05, b.y);
+  ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
+  ctx.strokeStyle = "rgba(224,178,58,0.9)"; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+}
+
+function render(alpha) {
+  const lerp = (a, b) => a + (b - a) * alpha;
+  const lerpA = (a, b) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * alpha;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawGround();
+  const walls = wallItems();
+  for (const w of walls) if (!w.near) w.draw();
+  for (const s of [-1, 1]) goalFrame(s, "roof");
+  // players, ball and posts, back to front
+  const items = [];
+  world.agents.forEach((a, i) => {
+    const p = prev.agents[i], x = lerp(p.x, a.x), y = lerp(p.y, a.y), h = lerpA(p.h, a.h);
+    items.push({ depth: proj(x, 0.4, y)[2], draw: () => drawPlayer(i, x, y, h) });
+  });
+  const b = goalBall || world.ball;
+  const bx = goalBall ? b.x : lerp(prev.ball.x, b.x), by = goalBall ? b.y : lerp(prev.ball.y, b.y), bz = goalBall ? b.z : lerp(prev.ball.z, b.z);
+  items.push({ depth: proj(bx, bz, by)[2], draw: () => drawBall(bx, by, bz) });
+  for (const s of [-1, 1]) items.push({ depth: proj(s * L, 1, 0)[2] - 0.5, draw: () => goalFrame(s, "posts") });
+  items.sort((p, q) => q.depth - p.depth);
+  if (showEyes && selected >= 0) {
+    const a = world.agents[selected], p = prev.agents[selected];
+    drawEyes(lerp(p.x, a.x), lerp(p.y, a.y));
+  }
+  for (const it of items) it.draw();
+  for (const w of walls) if (w.near) w.draw();
+}
+
+/* ---------------- HUD ---------------- */
+function setStatus(t) { $("status").textContent = t; }
+function drawScore() {
+  const t = Math.floor(world.steps * P.dt);
+  $("score").innerHTML = `<span class="bl">Blue ${score[0]}</span><span class="clock">${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}</span><span class="pu">${score[1]} Purple</span>`;
+}
+let shownSec = -1;
+function drawEyesPanel() {
+  if (!showEyes) return;
+  const who = selected === human ? `${NAMES[selected]} (you)` : NAMES[selected];
+  $("who").textContent = who; $("who").style.color = TEAM_COL[selected < 2 ? 0 : 1];
+  for (let k = 0; k < 4; k++) for (let a = 0; a < BRANCHES[k]; a++)
+    $(`p${k}${a}`).style.width = (selected === human ? 0 : probs[selected][k][a] * 100).toFixed(1) + "%";
+}
+
+/* ---------------- Picking a player ---------------- */
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.focus();
+  const r = canvas.getBoundingClientRect(), mx = (e.clientX - r.left) * DPR, my = (e.clientY - r.top) * DPR;
+  let best = -1, bd = 40 * DPR;
+  world.agents.forEach((a, i) => { const p = proj(a.x, 0.45, a.y), d = Math.hypot(p[0] - mx, p[1] - my); if (d < bd) { bd = d; best = i; } });
+  if (best >= 0) {
+    selected = best;
+    if (!showEyes) { showEyes = true; $("eyesbtn").setAttribute("aria-pressed", "true"); layout(); }
+    $("hint").style.opacity = "0";
+  }
+});
+
+/* ---------------- Controls and loop ---------------- */
+function layout() { $("eyes").hidden = !showEyes; }
+$("new").addEventListener("click", newMatch);
+$("you").addEventListener("click", (e) => {
+  human = human >= 0 ? -1 : 0;
+  e.currentTarget.setAttribute("aria-pressed", String(human >= 0));
+  if (human >= 0) {
+    selected = 0; camIdx = 2; $("cam").textContent = "Camera: follow";
+    setStatus("You're Blue A: W/S run, A/D turn, Q/E sidestep, hold Shift to chip");
+  } else setStatus("The brain has Blue A back");
+  canvas.focus();
+});
+$("dice").addEventListener("click", (e) => {
+  sampled = !sampled;
+  e.currentTarget.setAttribute("aria-pressed", String(sampled));
+  e.currentTarget.textContent = sampled ? "Brain: dice" : "Brain: sure";
+  setStatus(sampled ? "Dice: each choice is rolled from the brain's odds, the way it played in training"
+                    : "Sure: each player takes the brain's top choice");
+});
+$("cam").addEventListener("click", (e) => { camIdx = (camIdx + 1) % CAMS.length; e.currentTarget.textContent = `Camera: ${CAMS[camIdx]}`; });
+$("speed").addEventListener("click", (e) => { speedIdx = (speedIdx + 1) % SPEEDS.length; e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`; });
+$("eyesbtn").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); layout(); });
+const PLAY_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ShiftLeft", "ShiftRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (human >= 0 && PLAY_KEYS.includes(e.code)) { keys.add(e.code); e.preventDefault(); return; }
+  if (e.target instanceof HTMLButtonElement && (e.code === "Space" || e.code === "Enter")) return;
+  const k = { KeyN: "new", KeyP: "you", KeyB: "dice", KeyV: "cam", KeyF: "speed", KeyI: "eyesbtn" }[e.code];
+  if (k) $(k).click();
+  if (e.code === "Space") { paused = !paused; setStatus(paused ? "Paused (Space)" : ""); e.preventDefault(); }
+});
+addEventListener("keyup", (e) => keys.delete(e.code));
+addEventListener("blur", () => keys.clear());
+
+let acc = 0, last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!paused && now >= pauseUntil) {
+    if (goalBall) { goalBall = null; kickoff(); setStatus("Kick-off"); }
+    acc += dt * SPEEDS[speedIdx];
+    let n = 0;
+    while (acc >= P.dt && n < 24) { step(); acc -= P.dt; n++; if (goalBall) { acc = 0; break; } }
+    if (n === 24) acc = 0;
+  }
+  if (flash > 0) flash = Math.max(0, flash - dt * 0.9);
+  updateCamera(dt);
+  render(goalBall || paused ? 1 : Math.min(1, acc / P.dt));
+  const sec = Math.floor(world.steps * P.dt);
+  if (sec !== shownSec) { shownSec = sec; drawScore(); }
+  drawEyesPanel();
+  requestAnimationFrame(frame);
+}
+
+$("brainlabel").textContent = `Brain: ${BRAIN_LABEL}`;
+if (sampled) { $("dice").setAttribute("aria-pressed", "true"); $("dice").textContent = "Brain: dice"; }
+if (CAMS.includes(params.get("cam"))) { camIdx = CAMS.indexOf(params.get("cam")); $("cam").textContent = `Camera: ${CAMS[camIdx]}`; }
+setTimeout(() => ($("hint").style.opacity = "0"), 9000);
+resize(); layout(); newMatch();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -423,7 +423,15 @@ button.tag:focus-visible {
   fill: rgba(255, 255, 255, 0.92);
 }
 
+/* out of season the snow lies settled in the drift at the bottom ... */
 .globe-svg .flake {
+  opacity: 0;
+  transform: translate(0, 84px);
+}
+
+/* ... and in season (.snowing, November through February) it falls */
+.globe-svg.snowing .flake {
+  opacity: 1;
   transform: translate(0, var(--y));
   animation: snowfall var(--d) linear var(--dl) infinite;
 }
@@ -437,8 +445,13 @@ button.tag:focus-visible {
   animation: wobble 1.1s ease-out;
 }
 
-/* the burst runs first, then the snow carries on falling from the top */
+/* a shake throws the snow up from the drift; out of season it settles again ... */
 .shake .globe-svg .flake {
+  animation: snowburst var(--bt) cubic-bezier(0.15, 0.6, 0.35, 1) both;
+}
+
+/* ... in season, it carries on falling from the top */
+.shake .globe-svg.snowing .flake {
   animation:
     snowburst var(--bt) cubic-bezier(0.15, 0.6, 0.35, 1) both,
     snowfall var(--d) linear var(--bt) infinite;
@@ -446,21 +459,31 @@ button.tag:focus-visible {
 
 @keyframes snowfall {
   from {
+    opacity: 1;
     transform: translate(0, -6px);
   }
   to {
+    opacity: 1;
     transform: translate(var(--dx), 84px);
   }
 }
 
 @keyframes snowburst {
   0% {
+    opacity: 0;
     transform: translate(0, 82px);
+  }
+  6% {
+    opacity: 1;
   }
   30% {
     transform: translate(var(--bx), var(--by));
   }
+  92% {
+    opacity: 1;
+  }
   100% {
+    opacity: 0;
     transform: translate(calc(var(--bx) * 1.4), 84px);
   }
 }
@@ -655,12 +678,27 @@ button.tag:focus-visible {
   bottom: 0;
   z-index: 6;
   width: min(400px, 36vw);
-  padding: 80px 34px 32px;
+  padding: 0 34px 32px;
   overflow-y: auto;
   background: var(--frame);
   border-left: 1px solid var(--ink);
   transform: translateX(105%);
   transition: transform 0.7s cubic-bezier(0.65, 0, 0.25, 1) 0.2s;
+}
+
+/* A band the colour of the panel, pinned to its top behind the header buttons (List view, Map),
+   then a short fade: text scrolling up slips out of sight instead of running under the buttons.
+   It takes the place of the panel's old 80px top padding (96px tall, 16px tucked under the text). */
+.panel::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  height: 96px;
+  margin: 0 -34px -16px;
+  background: linear-gradient(to bottom, var(--frame) 68px, rgba(253, 252, 249, 0));
+  pointer-events: none;
 }
 
 .panel.wide {

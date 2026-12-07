@@ -287,6 +287,25 @@ test("plinths hold snowglobes, and walking up to one gives it a shake", async ({
   expect(errors).toEqual([]);
 });
 
+test("snow falls only from November through February", async ({ page }) => {
+  // snowglobes only: the water, cloud and flame drawings share the .globe-svg class
+  const globes = page.locator(".room .globe-svg:has(.flake)"), snowing = page.locator(".room .globe-svg.snowing");
+  await page.clock.setFixedTime(new Date("2027-07-04T12:00:00"));
+  await page.goto("/");
+  await expect(globes.first()).toBeAttached();
+  await expect(snowing).toHaveCount(0);
+
+  await page.clock.setFixedTime(new Date("2027-01-15T12:00:00"));
+  await page.goto("/galleries/games-and-mods");
+  await expect(globes.first()).toBeAttached();
+  await expect(snowing).toHaveCount(await globes.count());
+
+  // the URL can force it either way
+  await page.goto("/?snow=0");
+  await expect(globes.first()).toBeAttached();
+  await expect(snowing).toHaveCount(0);
+});
+
 test("Ember burns on its plinth as a drawing, and Play lights the real fire", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/3d-and-animation");
@@ -451,7 +470,7 @@ test("phones get the archive as two lists, Gallery and Archived", async ({ page 
   await page.goto("/galleries/ai-playground/archive");
   await expect(page.locator(".flat-archive")).toBeVisible();
   await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
-  await expect(page.locator(".arc-item")).toHaveCount(9);
+  await expect(page.locator(".arc-item")).toHaveCount(13);
   await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
   await expect(page.locator("#biplane .plate")).toBeVisible();
 });
@@ -492,23 +511,107 @@ test("the Lightbulb waits in the archive, and its two agents play in the screeni
   expect(errors).toEqual([]);
 });
 
+test("Fingerspell waits in the archive, and the hand spells what you type", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#fingerspell");
+  await expect(panel(page).getByRole("heading", { name: "Fingerspell", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#gl")).toBeAttached();
+  await expect(game.locator("#status")).toContainText("Spelling HELLO");
+  await game.getByRole("textbox", { name: "Message to spell" }).fill("ok");
+  await game.getByRole("button", { name: "Spell" }).click();
+  await expect(game.locator("#status")).toContainText("Spelling OK");
+  await expect(game.locator("#letter")).toHaveText(/^[OK]$/, { timeout: 5_000 });
+  await game.getByRole("button", { name: "Teacher" }).click();
+  await expect(game.getByRole("button", { name: "Teacher" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("Soccer Twos waits in the archive, and its four players take the pitch in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#soccer-twos");
+  await expect(panel(page).getByRole("heading", { name: "Soccer Twos", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#pitch")).toBeAttached();
+  await expect(game.locator("#score")).toContainText("Blue");
+  await expect(game.locator("#brainlabel")).toContainText("soccer-05");
+  await game.getByRole("button", { name: "You play" }).click();
+  await expect(game.locator("#status")).toContainText("You're Blue A");
+  await game.getByRole("button", { name: "Brain: sure" }).click();
+  await expect(game.getByRole("button", { name: "Brain: dice" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("the Frog waits in the archive, and hunts flies in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#frog");
+  await expect(panel(page).getByRole("heading", { name: "Frog", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#gl")).toBeAttached();
+  await expect(game.getByRole("button", { name: "Lesson: Drift" })).toBeVisible();
+  await game.getByRole("button", { name: "Add a fly" }).click();
+  /* it catches one on its own within a few seconds */
+  await expect(game.locator("#score")).toContainText(/[1-9]\d* fl(y|ies) ·/, { timeout: 20_000 });
+  await game.getByRole("button", { name: "Lesson: Drift" }).click();
+  await expect(game.getByRole("button", { name: "Lesson: Buzz" })).toBeVisible();
+  await expect(game.locator("#status")).toContainText("new to it");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("the Walker waits in the archive, and walks to the marker in the screening room", async ({ page }) => {
+  /* a 17 MB Unity WebGL build, run on the CPU's software WebGL in headless Chrome: give it time */
+  test.setTimeout(150_000);
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#walker");
+  await expect(panel(page).getByRole("heading", { name: "Walker", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#unity-canvas")).toBeAttached();
+  /* the page's buttons wake up once Unity has loaded */
+  await expect(game.getByRole("button", { name: "Run" })).toBeEnabled({ timeout: 100_000 });
+  await expect(game.locator("#status")).toContainText("m/s", { timeout: 20_000 });
+  await game.getByRole("button", { name: "Run" }).click();
+  /* (" · down!" while it's getting up after a fall, so allow a moment) */
+  await expect(game.locator("#status")).toContainText("3.0 m/s", { timeout: 20_000 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("the AI Playground rehangs itself daily, in the order the works were made", () => {
   const g = GALLERIES.find((x) => x.slug === "ai-playground")!;
   const day0 = rotate(g, "2026-12-07");
   expect(day0.works).toEqual(["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"]);
-  expect(day0.archive).toEqual(["lightbulb"]);
+  expect(day0.archive).toEqual(["walker", "soccer-twos", "fingerspell", "lightbulb", "frog"]);
   /* each day the oldest on view goes into the archive and the next newer one comes out */
   const day1 = rotate(g, "2026-12-08");
   expect(day1.works[0]).toBe("cube-guy");
-  expect(day1.works[7]).toBe("lightbulb");
-  expect(day1.archive).toEqual(["chameleon"]);
-  /* nine works, so it comes round again every nine days */
-  expect(rotate(g, "2026-12-16").works).toEqual(day0.works);
+  expect(day1.works[7]).toBe("walker");
+  expect(day1.archive).toEqual(["chameleon", "soccer-twos", "fingerspell", "lightbulb", "frog"]);
+  /* thirteen works, so it comes round again every thirteen days */
+  expect(rotate(g, "2026-12-20").works).toEqual(day0.works);
   /* every work on the walls or in the archive, never both, never twice */
   for (let d = 7; d < 30; d++) {
     const r = rotate(g, `2026-12-${String(d).padStart(2, "0")}`);
     const all = [...r.works, ...(r.archive ?? [])];
-    expect(new Set(all).size).toBe(9);
+    expect(new Set(all).size).toBe(13);
     expect(all.every((id) => id && WORKS[id])).toBe(true);
   }
   /* works in progress stay wrapped in the archive */

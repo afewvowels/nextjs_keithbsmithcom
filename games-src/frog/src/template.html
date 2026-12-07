@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frog</title>
+<style>
+  /* Frog: a trained frog on a lily pad, catching flies by what it sees. Museum chrome over a pond. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --tongue: #d9536b; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #c9dfee; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: crosshair; touch-action: none; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 14px; left: 18px; right: 18px; text-shadow: 0 0 6px rgba(253, 252, 249, 0.85); display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; pointer-events: none; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #eyes { right: 18px; top: 52px; padding: 10px 12px 10px; border-radius: 12px; background: rgba(253, 252, 249, 0.88);
+    border: 1px solid var(--ink); pointer-events: none; width: 176px; }
+  #eyes .pic { position: relative; width: 176px; height: 176px; }
+  #eyes canvas { width: 176px; height: 176px; display: block; image-rendering: pixelated; image-rendering: crisp-edges;
+    border: 1px solid var(--ink); box-sizing: border-box; }
+  #eyes .tick { position: absolute; background: var(--tongue); }
+  #eyes .cap { font-size: 12px; color: var(--soft); margin: 6px 0 4px; line-height: 1.3; }
+  #eyes .row { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--soft); }
+  #eyes .row span { width: 40px; }
+  #eyes .track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: rgba(42, 40, 37, 0.15); overflow: hidden; }
+  #eyes .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: var(--ink); }
+  #eyes .fill.from0 { left: 0; }
+  #eyes .fill.hot { background: var(--tongue); }
+  #frame { position: fixed; z-index: 1; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); aspect-ratio: 1;
+    border-left: 1px dashed rgba(42, 40, 37, 0.55); border-right: 1px dashed rgba(42, 40, 37, 0.55); pointer-events: none; }
+  #frame::after { content: "what it sees"; position: absolute; left: 8px; top: 60px; font-size: 12px; color: var(--ink);
+    text-shadow: 0 0 5px rgba(253, 252, 249, 0.9); }
+  .bar { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.85); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 76px; text-align: center; color: var(--ink); font-size: 13px; margin: 0;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 0 6px rgba(253, 252, 249, 0.9); padding: 0 20px; }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 2px; }
+    #status { display: block; margin: 2px 0 0; }
+    #eyes { top: 92px; right: 10px; width: 120px; padding: 8px; }
+    #eyes .pic, #eyes canvas { width: 120px; height: 120px; }
+    #eyes .cap { font-size: 11px; }
+    .bar { gap: 4px; padding: 4px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 20px);
+      border-radius: 24px; }
+    .bar button { padding: 0 12px; font-size: 13px; min-height: 36px; }
+    .hint { bottom: 118px; }
+  }
+  #nogl { top: 45%; left: 0; right: 0; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="A green frog on a lily pad, run by a trained agent, flicking its tongue at flies buzzing over a pond"></canvas>
+<div id="frame" hidden></div>
+<div class="ui top"><div><b>Frog</b><span id="status" aria-live="polite"></span></div><div id="score"></div></div>
+<div class="ui" id="eyes" aria-hidden="true">
+  <div class="pic">
+    <canvas id="eye" width="84" height="84"></canvas>
+    <div class="tick" style="left:50%;top:0;width:1px;height:7px"></div>
+    <div class="tick" style="left:50%;bottom:0;width:1px;height:7px"></div>
+    <div class="tick" style="top:50%;left:0;height:1px;width:7px"></div>
+    <div class="tick" style="top:50%;right:0;height:1px;width:7px"></div>
+  </div>
+  <div class="cap">What it sees: 84 × 84 grey, this frame and the one before</div>
+  <div class="row"><span>turn</span><div class="track"><div class="fill" id="turnbar"></div></div></div>
+  <div class="row"><span>tilt</span><div class="track"><div class="fill" id="tiltbar"></div></div></div>
+  <div class="row"><span>flick</span><div class="track"><div class="fill from0" id="flickbar"></div></div></div>
+</div>
+<p class="ui hint" id="hint">It sees only the grey square. The tongue leaves a moment after it decides, so to catch a moving fly it has to aim where the fly is going. Click the pond to let a fly go.</p>
+<nav class="ui bar" aria-label="Exhibit controls">
+  <button id="fly">Add a fly</button>
+  <button id="lesson">Lesson: Drift</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="cam">Camera: Behind</button>
+  <button id="eyesbtn" aria-pressed="true">Its eyes</button>
+  <button id="new">New pond</button>
+</nav>
+<div class="ui" id="nogl" hidden>This needs WebGL 2.</div>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const META = %%META%%;
+const BRAIN_Q = "%%BRAIN%%";
+const BRAIN_SCALES = "%%SCALES%%";
+const bytes = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const qb = bytes(BRAIN_Q), sb = bytes(BRAIN_SCALES);
+const decide = makeBrain(dequantize(new Int8Array(qb.buffer), new Float32Array(sb.buffer)));
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const params = new URLSearchParams(location.search);
+
+/* ---------------- The frog (as FrogAgent.cs; runs on, no 30 s episodes) ---------------- */
+const TRAINED = 1;                      // lessons it has passed or is on: Hover, Drift
+let lessonIdx = Math.max(0, LESSONS.findIndex(([n]) => n.toLowerCase() === (params.get("lesson") || "drift").toLowerCase()));
+const fr = makeFrog((Math.random() * 4294967296) >>> 0);
+let older = null, newer = null, steps = 0, paused = false, gulp = 0, wasHeld = false;
+const vec = new Float32Array(3), act = { turn: 0, tilt: 0, flick: 0 };
+let flickNow = 0;
+const SPEEDS = [[1, "1×"], [0.5, "½×"], [0.25, "¼×"], [2, "2×"]];
+let speedIdx = 0;
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+function lessonNote() {
+  const [name] = LESSONS[lessonIdx];
+  return lessonIdx <= TRAINED ? `${name} lesson` : `${name} lesson · new to it: it trained up to Drift`;
+}
+function score() {
+  const hit = fr.flicks ? Math.round(100 * fr.catches / fr.flicks) : 0;
+  $("score").textContent = `${fr.catches} ${fr.catches === 1 ? "fly" : "flies"} · ${fr.flicks} ${fr.flicks === 1 ? "flick" : "flicks"}${fr.flicks ? ` · ${hit}% hit` : ""}`;
+}
+function newPond() {
+  resetFrog(fr, LESSONS[lessonIdx][1]);
+  older = newer = null; steps = 0; gulp = 0; wasHeld = false;
+  $("lesson").textContent = `Lesson: ${LESSONS[lessonIdx][0]}`;
+  setStatus(lessonNote());
+  score();
+  snapCamera = true;
+}
+
+/** A visitor's fly: lives one visit, then it's gone for good. */
+function addFly(at) {
+  const extras = fr.pond.flies.filter((f) => f.extra).length;
+  if (extras >= 4) { setStatus("That's plenty of flies"); return; }
+  const f = { state: "away", pos: [0, 0, 0], vel: [0, 0, 0], want: [0, 0, 0], timer: 0, turn: 0, life: 0, speed: 1,
+    phase: Math.random() * 10, yaw: 0, flap: 0, extra: true };
+  if (!at) {
+    const a = fr.yaw + (Math.random() * 2 - 1) * 35 * Math.PI / 180, r = 0.45 + Math.random() * 0.45;
+    at = [Math.sin(a) * r, 0.15 + Math.random() * 0.45, Math.cos(a) * r];
+  }
+  spawnFly(fr.pond, f, fr.yaw, at);
+  fr.pond.flies.push(f);
+  setStatus("A fly, let go by you");
+}
+
+function tick() {
+  if (steps % FROG.decisionPeriod === 0) {
+    const now = renderEye(fr);
+    older = newer || now; newer = now;
+    decide([older, newer], frogVector(fr, vec), act);
+    flickNow = act.flick > 0.5 ? 1 : 0;
+    drawEye(now);
+  }
+  const before = fr.catches;
+  frogStep(fr, act.turn, act.tilt, flickNow);
+  steps++;
+  if (fr.catches > before) { setStatus(fr.catches % 10 === 0 ? `${fr.catches} flies!` : "Got one"); score(); }
+  if (fr.phase === "windup" && fr.phaseTime === 0) score();
+  if (wasHeld && !fr.held) gulp = 1;
+  wasHeld = !!fr.held;
+  // visitors' flies don't come back once they've gone
+  fr.pond.flies = fr.pond.flies.filter((f) => !(f.extra && f.state === "away"));
+}
+
+/* ---------------- Its eyes ---------------- */
+const eyeCanvas = $("eye"), eyeCtx = eyeCanvas.getContext("2d"), eyeImg = eyeCtx.createImageData(FROG.view, FROG.view);
+let showEyes = params.get("eyes") !== "0";
+function drawEye(img) {
+  if (!showEyes) return;
+  const d = eyeImg.data;
+  for (let i = 0; i < img.length; i++) { const v = Math.round(img[i] * 255); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
+  eyeCtx.putImageData(eyeImg, 0, 0);
+  const bar = (id, v) => { const el = $(id); el.style.left = v >= 0 ? "50%" : `${50 + v * 50}%`; el.style.width = `${Math.abs(v) * 50}%`; };
+  bar("turnbar", act.turn); bar("tiltbar", act.tilt);
+  const fb = $("flickbar"); fb.style.width = `${act.flick * 100}%`; fb.classList.toggle("hot", act.flick > 0.5);
+}
+
+/* ---------------- WebGL ---------------- */
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+if (!gl) { $("nogl").hidden = false; throw new Error("WebGL 2 unavailable"); }
+
+const VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor;
+uniform mat4 uVP, uM; uniform mat3 uN; uniform highp int uMode;
+out vec3 vPos, vNor; out vec2 vNdc;
+void main() {
+  if (uMode == 2) { gl_Position = vec4(aPos.xy, 0.9999, 1.0); vNdc = aPos.xy; return; }
+  vec4 w = uM * vec4(aPos, 1.0);
+  vPos = w.xyz; vNor = uN * aNor;
+  gl_Position = uVP * w;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vPos, vNor; in vec2 vNdc;
+uniform highp int uMode; uniform vec3 uCol, uCam, uSun; uniform float uAlpha, uTime, uGloss; uniform mat4 uInvVP;
+out vec4 o;
+const vec3 TOP = vec3(0.52, 0.72, 0.92), HORIZON = vec3(0.84, 0.90, 0.94);
+vec3 sky(vec3 d) { return mix(HORIZON, TOP, pow(max(d.y, 0.0), 0.6)); }
+vec3 fogged(vec3 c) {
+  float dist = length(vPos - uCam);
+  return mix(c, HORIZON, 1.0 - exp(-pow(max(dist - 3.0, 0.0) * 0.06, 2.0)));
+}
+void main() {
+  if (uMode == 2) {                                         // sky
+    vec4 a = uInvVP * vec4(vNdc, 1.0, 1.0);
+    vec3 d = normalize(a.xyz / a.w - uCam);
+    vec3 c = sky(d);
+    float s = max(dot(d, uSun), 0.0);
+    c += vec3(1.0, 0.95, 0.8) * (smoothstep(0.9994, 0.9997, s) * 0.8 + pow(s, 40.0) * 0.12);
+    o = vec4(c, 1.0); return;
+  }
+  if (uMode == 3) { o = vec4(0.05, 0.12, 0.1, uAlpha); return; }   // soft shadow on the water
+  vec3 v = normalize(uCam - vPos);
+  if (uMode == 1) {                                         // water: ripples, sky in it, a sun glint
+    vec2 p = vPos.xz;
+    float t = uTime;
+    vec2 g = vec2(0.0);
+    g += vec2(0.8, 0.3) * cos(dot(p, vec2(9.0, 3.4)) + t * 1.3) * 0.03;
+    g += vec2(-0.4, 0.9) * cos(dot(p, vec2(-5.0, 12.0)) + t * 1.7) * 0.025;
+    g += vec2(0.6, -0.7) * cos(dot(p, vec2(17.0, -14.0)) + t * 2.3) * 0.012;
+    vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    vec3 r = reflect(-v, n);
+    vec3 c = mix(uCol, sky(r), clamp(fres * 0.9, 0.0, 0.85));
+    c += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 220.0) * 0.6;
+    o = vec4(fogged(c), 1.0); return;
+  }
+  vec3 n = normalize(vNor);
+  if (dot(n, v) < 0.0) n = -n;
+  float diff = max(dot(n, uSun), 0.0);
+  vec3 amb = mix(vec3(0.42, 0.48, 0.4), TOP, n.y * 0.5 + 0.5);
+  vec3 c = uMode == 4
+    ? uCol * (0.78 + 0.32 * diff)                           // the pond's plants, flies and tongue: soft, near their colour
+    : uCol * (amb * 0.62 + vec3(1.0, 0.96, 0.88) * diff * 0.72);  // the frog
+  vec3 h = normalize(uSun + v);
+  c += vec3(1.0) * pow(max(dot(n, h), 0.0), 60.0) * uGloss;
+  o = vec4(pow(fogged(c), vec3(1.0 / 1.1)), 1.0);
+}`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const U = {};
+for (const n of ["uVP", "uM", "uN", "uMode", "uCol", "uCam", "uSun", "uAlpha", "uTime", "uGloss", "uInvVP"]) U[n] = gl.getUniformLocation(prog, n);
+const SUN_U = [0.35, 0.8, -0.45];                                     // in Unity's frame
+const G = (p) => [p[0], p[1], -p[2]];                                 // Unity point -> GL point
+const normv = (v) => { const m = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / m, v[1] / m, v[2] / m]; };
+gl.uniform3fv(U.uSun, normv(G(SUN_U)));
+
+/* Meshes in Unity's local frame, the same primitives Unity uses (sphere r 0.5, cylinder r 0.5 y ±1, capsule, cube). */
+function mesh(v, i) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(i), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, count: i.length };
+}
+function roundMesh(rows, cols, half) {          // sphere (half = 0) or capsule (half = 0.5: the hemispheres pulled apart,
+                                                 // the band across the equator becomes the tube)
+  const v = [], idx = [];
+  for (let r = 0; r <= rows; r++) {
+    const th = Math.PI * r / rows, y = Math.cos(th), s = Math.sin(th);
+    const off = half ? (r <= rows / 2 ? half : -half) : 0;
+    for (let c = 0; c <= cols; c++) {
+      const ph = 2 * Math.PI * c / cols, x = s * Math.sin(ph), z = s * Math.cos(ph);
+      v.push(x * 0.5, y * 0.5 + off, z * 0.5, x, y, z);
+    }
+  }
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const a = r * (cols + 1) + c, b = a + cols + 1;
+      idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  return mesh(v, idx);
+}
+function cylMesh(cols) {
+  const v = [], idx = [];
+  for (let c = 0; c <= cols; c++) {
+    const ph = 2 * Math.PI * c / cols, x = Math.sin(ph), z = Math.cos(ph);
+    v.push(x * 0.5, 1, z * 0.5, x, 0, z, x * 0.5, -1, z * 0.5, x, 0, z);
+  }
+  for (let c = 0; c < cols; c++) { const a = c * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+  for (const y of [1, -1]) {
+    const centre = v.length / 6; v.push(0, y, 0, 0, y, 0);
+    for (let c = 0; c <= cols; c++) { const ph = 2 * Math.PI * c / cols; v.push(Math.sin(ph) * 0.5, y, Math.cos(ph) * 0.5, 0, y, 0); }
+    for (let c = 0; c < cols; c++) idx.push(centre, centre + 1 + c, centre + 2 + c);
+  }
+  return mesh(v, idx);
+}
+function boxMesh() {
+  const v = [], idx = [];
+  const faces = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+    [[0, -1, 0], [0, 0, -1], [1, 0, 0]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]];
+  for (const [n, a, b] of faces) {
+    const base = v.length / 6;
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+      v.push((n[0] + a[0] * sa + b[0] * sb) * 0.5, (n[1] + a[1] * sa + b[1] * sb) * 0.5, (n[2] + a[2] * sa + b[2] * sb) * 0.5, n[0], n[1], n[2]);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return mesh(v, idx);
+}
+const MESH = [];
+MESH[SPHERE] = roundMesh(14, 22, 0);
+MESH[CYL] = cylMesh(22);
+MESH[CAPSULE] = roundMesh(14, 18, 0.5);
+MESH[BOX] = boxMesh();
+const waterMesh = mesh([-60, 0, -60, 0, 1, 0, 60, 0, -60, 0, 1, 0, 60, 0, 60, 0, 1, 0, -60, 0, 60, 0, 1, 0], [0, 1, 2, 0, 2, 3]);
+const fullTri = mesh([-1, -1, 0, 0, 0, 1, 3, -1, 0, 0, 0, 1, -1, 3, 0, 0, 0, 1], [0, 1, 2]);
+
+/* ---------------- Matrices (GL: column-major) ---------------- */
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function mul4(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
+function perspective(fovy, aspect, n, f) { const t = 1 / Math.tan(fovy / 2); return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); }
+function lookAt(e, c, up) {
+  const z = normv([e[0] - c[0], e[1] - c[1], e[2] - c[2]]), x = normv(cross(up, z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+}
+function invert4(a) {
+  const o = new Float32Array(16);
+  const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5];
+  const b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6], b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12];
+  const b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+  const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
+  o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det;
+  o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+  o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det;
+  o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+  o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det;
+  o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+  o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det;
+  o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+  return o;
+}
+/** A Unity world matrix (3 x 4, row-major) as a GL model matrix (z flipped) and its normal matrix. */
+const M4 = new Float32Array(16), N3 = new Float32Array(9);
+function setModel(m) {
+  for (let r = 0; r < 3; r++) { const s = r === 2 ? -1 : 1; for (let c = 0; c < 4; c++) M4[c * 4 + r] = s * m[r * 4 + c]; }
+  M4[3] = M4[7] = M4[11] = 0; M4[15] = 1;
+  // inverse transpose of the 3 x 3
+  const a = M4[0], b = M4[4], c = M4[8], d = M4[1], e = M4[5], f = M4[9], g = M4[2], h = M4[6], i = M4[10];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C || 1, k = 1 / det;
+  // rows of the inverse, written so that N3 (column-major) is its transpose
+  N3[0] = A * k; N3[1] = -(b * i - c * h) * k; N3[2] = (b * f - c * e) * k;
+  N3[3] = B * k; N3[4] = (a * i - c * g) * k; N3[5] = -(a * f - c * d) * k;
+  N3[6] = C * k; N3[7] = -(a * h - b * g) * k; N3[8] = (a * e - b * d) * k;
+  gl.uniformMatrix4fv(U.uM, false, M4);
+  gl.uniformMatrix3fv(U.uN, false, N3);
+}
+
+/* ---------------- Camera ---------------- */
+const CAMS = ["Behind", "Orbit", "Frog's eye"];
+let camIdx = Math.max(0, CAMS.findIndex((c) => c.toLowerCase().startsWith((params.get("cam") || "behind").toLowerCase())));
+let camPos = [0, 0.6, -1], camLook = [0, 0.25, 0.5], snapCamera = true;
+let orbit = { yaw: 0.6, pitch: 0.42, dist: 1.6, idle: 0 };
+let VP = null, invVP = null, camGL = [0, 0, 0];
+function placeCamera(dt) {
+  const aspect = canvas.width / Math.max(1, canvas.height);
+  let eye, look, up = [0, 1, 0], fov = 50, near = 0.03;
+  if (CAMS[camIdx] === "Frog's eye") {
+    const m = eyeMatrix(fr);
+    eye = [m[3], m[7], m[11]];
+    look = [eye[0] + m[2], eye[1] + m[6], eye[2] + m[10]];
+    up = [m[1], m[5], m[9]];
+    fov = FROG.vFov; near = FROG.near;
+    camPos = eye.slice(); camLook = look.slice();
+  } else if (CAMS[camIdx] === "Orbit") {
+    if (!reduceMotion && (orbit.idle += dt) > 4) orbit.yaw += dt * 0.12;
+    const cp = Math.cos(orbit.pitch);
+    const target = [0, 0.28, 0];
+    const want = [target[0] + Math.sin(orbit.yaw) * cp * orbit.dist, target[1] + Math.sin(orbit.pitch) * orbit.dist, target[2] - Math.cos(orbit.yaw) * cp * orbit.dist];
+    const s = snapCamera ? 1 : 1 - Math.exp(-10 * dt);
+    for (let k = 0; k < 3; k++) { camPos[k] += (want[k] - camPos[k]) * s; camLook[k] += (target[k] - camLook[k]) * s; }
+    eye = camPos; look = camLook;
+  } else {                                            // FrogCamera.cs, pulled back a little to show the flies
+    const f = [Math.sin(fr.yaw), 0, Math.cos(fr.yaw)];
+    const want = [-f[0] * 1.05, 0.62, -f[2] * 1.05], wantLook = [f[0] * 0.6, 0.27, f[2] * 0.6];
+    const s = snapCamera ? 1 : 1 - Math.exp(-3.5 * dt);
+    for (let k = 0; k < 3; k++) { camPos[k] += (want[k] - camPos[k]) * s; camLook[k] += (wantLook[k] - camLook[k]) * s; }
+    eye = camPos; look = camLook;
+  }
+  snapCamera = false;
+  camGL = G(eye);
+  const P = perspective(fov * Math.PI / 180, aspect, near, 150);
+  VP = mul4(P, lookAt(camGL, G(look), G(up)));
+  invVP = invert4(VP);
+}
+
+/* ---------------- Draw ---------------- */
+let time = 0;
+function draw() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.84, 0.9, 0.94, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(U.uVP, false, VP);
+  gl.uniformMatrix4fv(U.uInvVP, false, invVP);
+  gl.uniform3fv(U.uCam, camGL);
+  gl.uniform1f(U.uTime, time);
+  gl.uniform1f(U.uGloss, 0);
+  // sky
+  gl.disable(gl.DEPTH_TEST);
+  gl.uniform1i(U.uMode, 2); gl.bindVertexArray(fullTri.vao); gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0);
+  gl.enable(gl.DEPTH_TEST);
+  // water
+  gl.uniform1i(U.uMode, 1); gl.uniform3fv(U.uCol, COL.water);
+  setModel([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+  gl.bindVertexArray(waterMesh.vao); gl.drawElements(gl.TRIANGLES, waterMesh.count, gl.UNSIGNED_SHORT, 0);
+  // the pond and the frog
+  const parts = sceneParts(fr, CAMS[camIdx] !== "Frog's eye", gulp);
+  for (const q of parts) {
+    gl.uniform1i(U.uMode, q.lit ? 0 : 4);
+    gl.uniform3fv(U.uCol, q.col);
+    gl.uniform1f(U.uGloss, q.lit ? (q.col === COL.eyeWhite || q.col === COL.pupil ? 0.6 : 0.18) : 0);
+    setModel(q.m);
+    const ms = MESH[q.kind];
+    gl.bindVertexArray(ms.vao); gl.drawElements(gl.TRIANGLES, ms.count, gl.UNSIGNED_SHORT, 0);
+  }
+  // soft shadows on the water: the frog's pad and each fly
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.uniform1i(U.uMode, 3);
+  gl.bindVertexArray(MESH[CYL].vao);
+  for (const f of fr.pond.flies) {
+    if (f.state === "away") continue;
+    const h = f.pos[1], r = 0.03 + h * 0.03;
+    gl.uniform1f(U.uAlpha, 0.28 / (1 + h * 3));
+    setModel(trs([f.pos[0], 0.0015, f.pos[2]], null, [r, 0.0005, r]));
+    gl.drawElements(gl.TRIANGLES, MESH[CYL].count, gl.UNSIGNED_SHORT, 0);
+  }
+  gl.uniform1f(U.uAlpha, 0.18);
+  setModel(trs([0.02, 0.0015, -0.02], null, [0.52, 0.0005, 0.52]));
+  gl.drawElements(gl.TRIANGLES, MESH[CYL].count, gl.UNSIGNED_SHORT, 0);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+}
+
+/* ---------------- Loop ---------------- */
+let acc = 0, last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!paused) {
+    time += dt;
+    acc += dt * SPEEDS[speedIdx][0];
+    let n = 0;
+    while (acc >= FROG.dt && n < 12) { tick(); acc -= FROG.dt; n++; }
+    if (n === 12) acc = 0;
+    gulp = Math.max(0, gulp - dt * SPEEDS[speedIdx][0] * 4);
+  }
+  resize();
+  placeCamera(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+function resize() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+/* ---------------- Controls ---------------- */
+function nextLesson() { lessonIdx = (lessonIdx + 1) % LESSONS.length; newPond(); }
+function nextSpeed() { speedIdx = (speedIdx + 1) % SPEEDS.length; $("speed").textContent = `Speed: ${SPEEDS[speedIdx][1]}`; }
+function nextCam() {
+  camIdx = (camIdx + 1) % CAMS.length;
+  $("cam").textContent = `Camera: ${CAMS[camIdx]}`;
+  $("frame").hidden = CAMS[camIdx] !== "Frog's eye";
+  snapCamera = CAMS[camIdx] !== "Orbit";
+  if (CAMS[camIdx] === "Orbit") { orbit.yaw = -fr.yaw + Math.PI + 0.5; orbit.idle = 0; }
+}
+function toggleEyes() { showEyes = !showEyes; $("eyes").hidden = !showEyes; $("eyesbtn").setAttribute("aria-pressed", String(showEyes)); }
+$("fly").onclick = () => addFly();
+$("lesson").onclick = nextLesson;
+$("speed").onclick = nextSpeed;
+$("cam").onclick = nextCam;
+$("eyesbtn").onclick = toggleEyes;
+$("new").onclick = newPond;
+
+/* Click the pond to let a fly go there (on a ring around the frog); drag to look around. */
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.moved > 6) {
+    if (CAMS[camIdx] !== "Orbit") { camIdx = 0; nextCam(); }
+    orbit.yaw -= dx * 0.006; orbit.pitch = Math.min(1.3, Math.max(0.08, orbit.pitch + dy * 0.005)); orbit.idle = 0;
+  }
+});
+canvas.addEventListener("pointerup", (e) => {
+  const d = drag; drag = null;
+  if (!d || d.moved > 6) return;
+  const r = canvas.getBoundingClientRect();
+  const nx = (e.clientX - r.left) / r.width * 2 - 1, ny = 1 - (e.clientY - r.top) / r.height * 2;
+  const un = (z) => { const a = invVP; const w = a[3] * nx + a[7] * ny + a[11] * z + a[15];
+    return G([(a[0] * nx + a[4] * ny + a[8] * z + a[12]) / w, (a[1] * nx + a[5] * ny + a[9] * z + a[13]) / w, (a[2] * nx + a[6] * ny + a[10] * z + a[14]) / w]); };
+  const p0 = un(-1), p1 = un(1), dir = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+  // where the click ray meets an upright ring 60 cm out from the frog (or 40 cm, if that misses)
+  for (const rad of [0.6, 0.4, 0.8]) {
+    const a = dir[0] * dir[0] + dir[2] * dir[2], b = p0[0] * dir[0] + p0[2] * dir[2], c = p0[0] * p0[0] + p0[2] * p0[2] - rad * rad;
+    const disc = b * b - a * c;
+    if (disc < 0 || a < 1e-9) continue;
+    for (const t of [(-b - Math.sqrt(disc)) / a, (-b + Math.sqrt(disc)) / a]) {
+      if (t <= 0) continue;
+      const y = p0[1] + dir[1] * t;
+      if (y >= 0.1 && y <= 0.9) { addFly([p0[0] + dir[0] * t, y, p0[2] + dir[2] * t]); return; }
+    }
+  }
+});
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (CAMS[camIdx] !== "Orbit") { camIdx = 0; nextCam(); }
+  orbit.dist = Math.min(4, Math.max(0.6, orbit.dist * Math.exp(e.deltaY * 0.001))); orbit.idle = 0;
+}, { passive: false });
+
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "escape") { parent.postMessage("museum:close", "*"); return; }
+  if (e.target.tagName === "BUTTON" && (k === " " || k === "enter")) return;
+  if (k === " ") { paused = !paused; setStatus(paused ? "Paused" : lessonNote()); e.preventDefault(); }
+  else if (k === "f") addFly();
+  else if (k === "l") nextLesson();
+  else if (k === "s") nextSpeed();
+  else if (k === "c") nextCam();
+  else if (k === "e") toggleEyes();
+  else if (k === "n") newPond();
+});
+setTimeout(() => { $("hint").style.opacity = 0; }, 9000);
+
+$("eyes").hidden = !showEyes; $("eyesbtn").setAttribute("aria-pressed", String(showEyes));
+if (camIdx) { camIdx--; nextCam(); }
+newPond();
+canvas.focus();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
