@@ -116,9 +116,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
       return spot + `<button class="work empty" data-i="${i}" aria-label="Reserved frame" style="${box};font-size:${px(fsz)}"><span>Reserved</span></button>`;
     }
     const m = fs * 0.09;
+    /* the label beside a painting opens it too, like a plinth's label. Mouse only: the frame is
+       the keyboard's way in, so it isn't a second button to tab through */
     return spot + `<button class="work" data-i="${i}" aria-label="${esc(w.title)}" style="${box}">
       <svg viewBox="0 0 100 100" style="left:${px(m)};top:${px(m)};width:${px(fs - 2 * m)};height:${px(fs - 2 * m)}" aria-hidden="true">${ART[w.art] ?? ""}</svg></button>
-      <div class="tag" style="left:${px(cx + fs * 0.58)};top:${px(cy + fs * 0.12)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w.title)}</b><i>${esc(w.tag)}</i></div>`;
+      <div class="tag" data-i="${i}" style="left:${px(cx + fs * 0.58)};top:${px(cy + fs * 0.12)};width:${px(fs * 0.46)};padding:${px(fs * 0.03)};font-size:${px(fsz)}"><b>${esc(w.title)}</b><i>${esc(w.tag)}</i></div>`;
   }
 
   /** A plinth: five faces standing on the floor. grp = the wall it stands against, or "floor" */
@@ -128,7 +130,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
     const front = grp === "floor" ? `${at} tabindex="0" role="button" aria-label="${esc(workAt(g, i)?.title ?? "Reserved floor plinth")}"` : at;
     const sideAO = `<div class="ao" style="background:linear-gradient(to top,rgba(${SHADE},.045),transparent ${px(ph * 0.22)})"></div>`;
     return (
-      face(c, pw, ph, `translate3d(${px(x)},${px(y)},${px(z + a)})`, sideAO, front) +
+      face(c + " front", pw, ph, `translate3d(${px(x)},${px(y)},${px(z + a)})`, sideAO, front) +
       face(c, pw, ph, `translate3d(${px(x)},${px(y)},${px(z - a)}) rotateY(180deg)`, sideAO, at) +
       face(c + " side", pw, ph, `translate3d(${px(x - a)},${px(y)},${px(z)}) rotateY(-90deg)`, sideAO, at) +
       face(c + " side", pw, ph, `translate3d(${px(x + a)},${px(y)},${px(z)}) rotateY(90deg)`, sideAO, at) +
@@ -174,11 +176,15 @@ export function createRoom(o: RoomOptions): RoomHandle {
     return `<div class="face globe p-${grp}" data-i="${i}" style="width:${px(dia)};height:${px(h)};margin:${px(-h / 2)} 0 0 ${px(-dia / 2)};transform:translate3d(${px(x)},${px(y + dia * 0.08)},${px(z)}) rotateY(var(--turn, 0deg))">${globeFor(i, `${g.slug}-${i}`)}</div>`;
   }
 
-  /** A track-light can, inked on a plane that hangs from the ceiling and faces the visitor */
-  function can(x: number, z: number, aimRight: boolean) {
-    const s = G.H * 0.09;
-    return `<div class="face can3" style="width:${px(s)};height:${px(s)};margin-left:${px(-s / 2)};transform:translate3d(${px(x)},${px(-G.H / 2)},${px(z)})">
-      <svg viewBox="0 0 40 40" width="${px(s)}" height="${px(s)}" style="display:block;overflow:visible${aimRight ? ";transform:scaleX(-1)" : ""}" aria-hidden="true">
+  /** Track lights the visitor has clicked round to face the other way (kept across rebuilds) */
+  const flipped = new Set<string>();
+
+  /** A track-light can, inked on a plane that hangs from the ceiling and faces the visitor.
+      Click it and it swings round to aim at the other wall (.r mirrors it). */
+  function can(x: number, z: number, aimRight: boolean, key: string) {
+    const s = G.H * 0.09, r = aimRight !== flipped.has(key);
+    return `<div class="face can3${r ? " r" : ""}" data-can="${key}" aria-hidden="true" style="width:${px(s)};height:${px(s)};margin-left:${px(-s / 2)};transform:translate3d(${px(x)},${px(-G.H / 2)},${px(z)})">
+      <svg viewBox="0 0 40 40" width="${px(s)}" height="${px(s)}" style="display:block;overflow:visible" aria-hidden="true">
       <rect x="13" y="0" width="14" height="3" fill="#2a2825"/><path d="M20 3 V12" stroke="#2a2825" stroke-width="1.8"/>
       <g transform="rotate(30 20 13)"><rect x="13" y="12" width="14" height="21" rx="2" fill="#fbfaf6" stroke="#2a2825" stroke-width="1.8"/>
       <path d="M13 17 H27" stroke="#2a2825" stroke-width="1"/>
@@ -189,7 +195,9 @@ export function createRoom(o: RoomOptions): RoomHandle {
     G = geom();
     const { W, H, D, P, fs, y0, bx } = G;
     scene.style.perspective = px(P);
-    const baseH = H * 0.03, base = `<div class="base" style="height:${px(baseH)}"></div>`;
+    /* no line along the foot of the walls: it ran straight across the doorway. baseH still sets
+       where the title sits. */
+    const baseH = H * 0.03, base = "";
 
     let back = "", left = "", right = "";
     SLOTS.slice(0, 6).forEach((s, i) => {
@@ -203,12 +211,14 @@ export function createRoom(o: RoomOptions): RoomHandle {
     back += `<button type="button" class="sign" data-sign aria-label="Gallery ${esc(g.number)}, ${esc(g.name)}: open the map" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
         <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</button>`;
     if (door) {
-      back += `<button class="door" data-door aria-label="Doorway to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span style="font-size:${px(fs * 0.05)}">ARCHIVE</span></button>`;
+      back += `<button class="door" data-door aria-label="Doorway to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"></button>`;
+      /* a room plaque beside the doorway, level with its top, pointing at it (also a way through) */
+      back += `<button type="button" class="door-sign" data-door aria-hidden="true" tabindex="-1" style="left:${px(W / 2 + dw / 2 + fs * 0.1)};top:${px(H - dh)};font-size:${px(fs * 0.055)}">← ARCHIVE</button>`;
     }
 
     /* Tracks stop short of the far wall; cans hang from them, aimed at the nearer wall */
     const rails = [0.3, 0.7].map((f) => `<div class="rail" style="left:${px(W * f)};height:${px(D * 0.8)}"></div>`).join("");
-    const cans = [0.3, 0.7].map((f) => [0.2, 0.44, 0.68].map((t) => can(W * f - W / 2, -D * t, f > 0.5)).join("")).join("");
+    const cans = [0.3, 0.7].map((f) => [0.2, 0.44, 0.68].map((t) => can(W * f - W / 2, -D * t, f > 0.5, `${f}-${t}`)).join("")).join("");
 
     /* Plinths against walls, plus an optional pair on the floor, each with a snowglobe on top
        and a contact shadow */
@@ -412,6 +422,16 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   const onRoomClick = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
+    /* a track light: swing it round to face the other way */
+    const light = t.closest<HTMLElement>("[data-can]");
+    if (light) {
+      e.stopPropagation();
+      const key = light.dataset.can ?? "";
+      if (flipped.has(key)) flipped.delete(key);
+      else flipped.add(key);
+      light.classList.toggle("r");
+      return;
+    }
     if (t.closest("[data-sign]")) {
       e.stopPropagation();
       o.onSign?.();
@@ -448,6 +468,24 @@ export function createRoom(o: RoomOptions): RoomHandle {
     setHot(slot ? Number(slot.dataset.i) : -1);
   };
   const onRoomLeave = () => setHot(-1);
+
+  /* Tabbing to a plinth: a floor plinth takes focus itself, but one against a wall is reached
+     through its label. Either way the plinth and its globe light up (.hot) and the plinth's
+     front gets the focus ring (.kfocus), so a wall plinth shows focus as clearly as a floor one. */
+  const clearKeyFocus = () => room.querySelectorAll(".kfocus").forEach((el) => el.classList.remove("kfocus"));
+  const onFocusIn = (e: FocusEvent) => {
+    clearKeyFocus();
+    const t = e.target as HTMLElement;
+    const i = Number(t.closest<HTMLElement>("[data-i]")?.dataset.i ?? -1);
+    if (i < 0 || !isPlinth(g, i) || !t.matches(":focus-visible")) return;
+    setHot(i);
+    room.querySelectorAll(`.ped.front[data-i="${i}"], .globe[data-i="${i}"]`).forEach((el) => el.classList.add("kfocus"));
+  };
+  const onFocusOut = (e: FocusEvent) => {
+    if (room.contains(e.relatedTarget as Node)) return;
+    clearKeyFocus();
+    setHot(-1);
+  };
   const onSceneClick = (e: MouseEvent) => {
     if (focus >= 0 && !(e.target as HTMLElement).closest("[data-i]")) close();
   };
@@ -480,6 +518,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
   room.addEventListener("keydown", onRoomKey);
   room.addEventListener("pointerover", onRoomOver);
   room.addEventListener("pointerleave", onRoomLeave);
+  room.addEventListener("focusin", onFocusIn);
+  room.addEventListener("focusout", onFocusOut);
   scene.addEventListener("click", onSceneClick);
   window.addEventListener("pointermove", onPointer);
   window.addEventListener("resize", onResize);
@@ -503,6 +543,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
       room.removeEventListener("keydown", onRoomKey);
       room.removeEventListener("pointerover", onRoomOver);
       room.removeEventListener("pointerleave", onRoomLeave);
+      room.removeEventListener("focusin", onFocusIn);
+      room.removeEventListener("focusout", onFocusOut);
       scene.removeEventListener("click", onSceneClick);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("resize", onResize);

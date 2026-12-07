@@ -6,11 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FloorPlan from "./FloorPlan";
 import ViewToggle from "./ViewToggle";
 import { getView, onViewChange } from "@/lib/view";
-import Theatre from "./Theatre";
+import { getPlay, openPlay } from "@/lib/play";
 import WorkDetails, { Picture } from "./WorkDetails";
 import { createArchive, type ArchiveHandle } from "@/lib/archive";
 import { panelWidth } from "@/lib/room";
-import { GALLERIES, archiveHref, archiveItems, getGallery, galleryHref, type Work } from "@/lib/museum";
+import { GALLERIES, archiveHref, archiveItems, getGallery, galleryHref } from "@/lib/museum";
 
 /** Matches the CSS breakpoint where phones get the flat lists instead of the room */
 const FLAT_QUERY = "(max-width: 700px), (pointer: coarse) and (max-width: 900px)";
@@ -41,7 +41,6 @@ export default function Archive({ slug }: { slug: string }) {
   const [cur, setCur] = useState(-1);
   const [peek, setPeek] = useState(-1);
   const [mapOpen, setMapOpen] = useState(false);
-  const [playing, setPlaying] = useState<Work | null>(null);
   /** The preview's box, worked out from the window when a piece opens */
   const [pv, setPv] = useState<{ left: number; top: number; size: number } | null>(null);
   const [pvOn, setPvOn] = useState(false);
@@ -161,7 +160,7 @@ export default function Archive({ slug }: { slug: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (playing) return;
+      if (getPlay()) return;   // the screening room has the keys (components/Theatre.tsx)
       if (e.key === "Escape") {
         if (mapOpen) setMapOpen(false);
         else if (mode === "piece") showList();
@@ -171,12 +170,7 @@ export default function Archive({ slug }: { slug: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mapOpen, mode, cur, playing, showList, showPiece, closeAll]);
-
-  const closePlay = useCallback(() => {
-    setPlaying(null);
-    panelRef.current?.querySelector<HTMLElement>(".play-btn")?.focus();
-  }, []);
+  }, [mapOpen, mode, cur, showList, showPiece, closeAll]);
 
   const go = (i: number, archive: boolean) => {
     setMapOpen(false);
@@ -241,7 +235,7 @@ export default function Archive({ slug }: { slug: string }) {
         className={`preview${item?.work.wrapped ? " wrap" : ""}${item?.work.play ? " playable" : ""}${pvOn ? " on" : ""}`}
         aria-hidden="true"
         /* like a work you've walked up to in the gallery: click it to play it */
-        onClick={() => item?.work.play && setPlaying(item.work)}
+        onClick={() => item?.work.play && openPlay(item.work.play)}
         style={pv ? { left: pv.left, top: pv.top, width: pv.size, height: pv.size } : undefined}
       >
         {item && (
@@ -272,7 +266,7 @@ export default function Archive({ slug }: { slug: string }) {
             <h2>{item.work.title}</h2>
             <p className="cat">{item.work.catalogue}</p>
             <p className="med">{item.work.medium}</p>
-            <WorkDetails work={item.work} onPlay={setPlaying} />
+            <WorkDetails work={item.work} />
             {item.onView && (
               <p>
                 <Link href={`${galleryHref(g)}#${item.work.id}`}>
@@ -280,15 +274,19 @@ export default function Archive({ slug }: { slug: string }) {
                 </Link>
               </p>
             )}
-            <div className="pnav">
-              <button type="button" onClick={() => showPiece(cur - 1)}>
-                ← Previous
+            {/* words when the panel has room, arrows and "Back" when it doesn't (CSS container queries) */}
+            <div className="pnav long">
+              <button type="button" className="nav" aria-label="Previous work" onClick={() => showPiece(cur - 1)}>
+                <span className="lg">Previous</span>
+                <span className="sm">←</span>
               </button>
-              <button type="button" onClick={() => showPiece(cur + 1)}>
-                Next →
+              <button type="button" className="nav" aria-label="Next work" onClick={() => showPiece(cur + 1)}>
+                <span className="lg">Next</span>
+                <span className="sm">→</span>
               </button>
-              <button type="button" className="back-btn" onClick={showList}>
-                Back to the list
+              <button type="button" className="back-btn" aria-label="Back to the list" onClick={showList}>
+                <span className="lg">Back to the list</span>
+                <span className="sm">Back</span>
               </button>
             </div>
           </>
@@ -338,8 +336,6 @@ export default function Archive({ slug }: { slug: string }) {
           <FloorPlan current={{ index, archive: true }} onSelect={go} />
         </div>
       </div>
-
-      <Theatre playing={playing} onClose={closePlay} />
     </div>
   );
 }

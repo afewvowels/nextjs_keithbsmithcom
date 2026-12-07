@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Archive from "@/components/Archive";
 import ArchiveFlat from "@/components/ArchiveFlat";
+import Theatre from "@/components/Theatre";
 import { GALLERIES, getGallery } from "@/lib/museum";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -29,6 +30,7 @@ export default async function ArchivePage({ params }: Props) {
     <>
       <Archive slug={gallery.slug} />
       <ArchiveFlat gallery={gallery} />
+      <Theatre />
     </>
   );
 }

@@ -39,6 +39,12 @@ const P = {
   // self-play's ELO still reads it as a draw (it calls the game from the sign of the final reward).
   stallPenalty: 0.5,
   stallQuiet: 10,
+  // The idle-ball tax (environment parameter idle_penalty): once nobody has touched the ball for
+  // idleAfter steps (3 s), both teams pay this much more per 100 s until someone does. soccer-05 would
+  // leave a loose ball far from everyone for 20-40 s, each side holding its shape rather than risk the
+  // race. Whoever goes for it stops the bill for both; touching itself pays nothing, so it can't be farmed.
+  idlePenalty: 1.0,
+  idleAfter: 150,
   // ray sensors, laid out like two RayPerceptionSensorComponent3Ds
   rayLength: 20, castRadius: 0.5,
   fwdRays: 5, fwdDeg: 60,   // 11 rays over +-60 degrees
@@ -99,6 +105,7 @@ class SoccerWorld {
     this.steps = 0;
     this.lastTouch = -1;
     this.lastPaid = -1;
+    this.idleSteps = 0;
     this.reset();
   }
 
@@ -121,6 +128,7 @@ class SoccerWorld {
     this.steps = 0;
     this.lastTouch = -1;
     this.lastPaid = -1;
+    this.idleSteps = 0;
   }
 
   // fwd: none/forward/back, lat: none/right/left, turn: none/left/right, kick: ground/chip
@@ -208,6 +216,7 @@ class SoccerWorld {
     // Touches for the ball_touch bonus. Dribbling bumps the ball every few steps, so a touch only counts
     // when contact begins and either someone else had the ball since this player's last counted touch,
     // or it's been 3 s. That pays for finding the ball and winning it, not for nudging it along.
+    this.idleSteps = this.agents.some((a) => a.touched) ? 0 : this.idleSteps + 1;
     for (let i = 0; i < 4; i++) {
       const a = this.agents[i];
       a.sincePaid += dt;
@@ -239,6 +248,10 @@ class SoccerWorld {
 
   // What each team pays for this step of play, as a share of stall_penalty (0 in the quiet last steps).
   stallShare() { return this.steps <= P.maxSteps - P.stallQuiet ? 1 / P.maxSteps : 0; }
+
+  // The idle-ball tax for this step, as a share of idle_penalty: 0 until the ball has sat untouched for
+  // idleAfter steps, and 0 in the quiet last steps like the stall penalty.
+  idleShare() { return this.idleSteps > P.idleAfter ? this.stallShare() : 0; }
 
   timeUp() { return this.steps >= P.maxSteps; }
 
@@ -397,7 +410,6 @@ function collideSegs(o, r, bounce, segs) {
     if (vn < 0) { o.vx -= (1 + bounce) * vn * nx; o.vy -= (1 + bounce) * vn * ny; }
   }
 }
-
 
 
 // ---------------------------------------------------------------- the brain

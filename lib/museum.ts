@@ -47,6 +47,8 @@ export type Work = {
       orb from lib/flame.ts, "water", the block of sea from lib/water.ts, or "cloud", the
       floating cumulus from lib/cloud.ts */
   vessel?: "globe" | "flame" | "water" | "cloud";
+  /** For a trained agent: its folder in the Unity repo's Assets/Exhibits (see sourceLinks) */
+  unity?: string;
   /** A browser-playable piece, served from public/ and opened in the screening room */
   play?: { src: string; title: string; needs?: string };
   /** Still in brown paper (a work in progress): shown wrapped, with no plate */
@@ -278,6 +280,7 @@ export const WORKS: Record<string, Work> = {
   },
   chameleon: {
     id: "chameleon",
+    unity: "Chameleon",
     title: "Chameleon",
     catalogue: "unity_ml-agents_exhibits · after unity_00_09_ml-agents_chameleon (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
@@ -297,6 +300,7 @@ export const WORKS: Record<string, Work> = {
   },
   "cube-guy": {
     id: "cube-guy",
+    unity: "CubeGuy",
     title: "Cube Guy",
     catalogue: "unity_ml-agents_exhibits · after unity_00_07_ml-agents_warehouse (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO · the trained network runs here in JavaScript",
@@ -317,25 +321,28 @@ export const WORKS: Record<string, Work> = {
   },
   "doom-clone": {
     id: "doom-clone",
+    unity: "Doom",
     title: "Doom Clone",
     catalogue: "unity_ml-agents_exhibits · after unity_00_11_ml-agents_doom_clone (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
     created: "2026-12-05T14:39",
     art: "doom",
-    tag: "Trained agent, raycaster",
+    tag: "Two trained agents, raycaster",
     label: [
-      "Every level is new: one to three square rooms in a line or an L, staggered, with three red enemies, a health pack and an exit that stays locked until the last enemy falls. The agent sees through fifteen rays, drawn on the map, and a few numbers: his health, how many enemies are left, and which way to walk. Nobody pays him for kills; he fights because enemies stand between him and the door.",
-      "He learned in three lessons, one room and one slow enemy first, and was clearing full levels within a million steps. In testing he cleared 300 levels out of 300, in about four and a half seconds each. The 2019 version had four weapons, a boss and pickups, and never learned anything: its health and ammo went into the network as raw numbers, one of them over two billion.",
+      "Two levels, two agents, and every map is new. In Level 1, one to three rooms in a line or an L hold three red enemies, a health pack and an exit that stays locked until the last enemy falls; he has a pistol. Each agent sees through fifteen rays, drawn on the map, and a few numbers: his health, how many enemies are left, and which way to walk. A kill pays a little, the exit a lot, and the exit only opens once the room is clear.",
+      "Level 2 is bigger and meaner: four to six rooms with dead ends, chasers plus imps that keep their distance and throw fireballs, a shotgun and a rocket launcher to find, health packs that carry ammo, and a power-up that makes him fast and invulnerable for ten seconds. His rockets can hurt him too, so he learned to keep the blasts away from himself, mostly: nearly half his rockets go off during the power-up's ten seconds, when they can't.",
+      "Level 1 learned in three lessons and cleared 300 levels of 300 in testing, in about four and a half seconds each. Level 2 learned in five and reached the full game within a million steps, firing like Level 1 at first, about thirty pistol shots a level. A second round in which every shot cost a little halved that and sent him after the shotgun, the rockets and the power-up more often; he now clears 99 levels in 100 in about thirteen and a half seconds. The 2019 version had four weapons, a boss and pickups, and never learned anything: its health and ammo went into the network as raw numbers, one of them over two billion.",
       "The first-person view is drawn here the way Wolfenstein 3D drew its corridors, one column at a time, from the same walls his rays measure.",
     ],
     play: {
       src: "/games/doom/index.html",
       title: "Doom Clone",
-      needs: "Watch him clear rooms; New level deals a fresh one. The map shows what his rays see.",
+      needs: "Watch them clear rooms. Level 1 and Level 2 switch agents (or keys 1 and 2); New level deals a fresh map. The map shows what his rays see.",
     },
   },
   "parking-lot": {
     id: "parking-lot",
+    unity: "ParkingLot",
     title: "Parking Lot",
     catalogue: "unity_ml-agents_exhibits · after unity_00_16_ml-agents_parking_lot (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained networks run here in JavaScript",
@@ -355,6 +362,7 @@ export const WORKS: Record<string, Work> = {
   },
   "infinite-road": {
     id: "infinite-road",
+    unity: "InfiniteRoad",
     title: "Infinite Road",
     catalogue: "unity_ml-agents_exhibits · after unity_00_15_ml-agents_infinite_road (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
@@ -374,6 +382,7 @@ export const WORKS: Record<string, Work> = {
   },
   maze: {
     id: "maze",
+    unity: "Maze",
     title: "Maze",
     catalogue: "unity_ml-agents_exhibits · after unity_00_10_ml-agents_maze_solver (2019)",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
@@ -393,6 +402,7 @@ export const WORKS: Record<string, Work> = {
   },
   "line-follower": {
     id: "line-follower",
+    unity: "LineFollower",
     title: "Line Follower",
     catalogue: "unity_ml-agents_exhibits · Line Follower",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum on a camera · the trained network runs here in JavaScript",
@@ -412,6 +422,7 @@ export const WORKS: Record<string, Work> = {
   },
   biplane: {
     id: "biplane",
+    unity: "Biplane",
     title: "Biplane",
     catalogue: "unity_ml-agents_exhibits · Biplane",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
@@ -431,6 +442,7 @@ export const WORKS: Record<string, Work> = {
   },
   fingerspell: {
     id: "fingerspell",
+    unity: "Fingerspell",
     title: "Fingerspell",
     catalogue: "unity_ml-agents_exhibits · Fingerspell",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum · the trained network runs here in JavaScript",
@@ -439,8 +451,8 @@ export const WORKS: Record<string, Work> = {
     tag: "Trained agent, WebGL",
     label: [
       "A wooden artist's mannequin hand on a stand, spelling whatever you type in the ASL fingerspelling alphabet, one handshape a letter. Fingerspelling is only a small part of American Sign Language, which also uses two hands, movement, place and the face; this hand knows only the alphabet. It has 25 joints, from the elbow to the last knuckle of the little finger, and each one can only turn so fast, so getting from one letter to the next takes a little planning.",
-      "It is never shown the angles. It sees where its own fingertips, knuckles and palm are, and where they should be now, in a quarter of a second and in half a second, and is paid for getting close. The first run was paid only for being within about a centimetre, so a hand five centimetres off earned nothing, and in four million steps it learned nothing. Paying a little for being roughly right as well got it going: slow single letters first, then real words at a letter a second. It is still learning. It hasn't reached the last lesson, with J and Z traced in the air, and G and H, where the whole forearm swings round to point sideways, were too far from anything it knew for it ever to find them.",
-      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: 195 numbers in, three layers of 256, and a target for each of the 25 joints out, 25 times a second. Target shows, in blue, the shape it is reaching for; Teacher hands the joints to the perfect signer it was scored against. The 26 handshapes were posed by hand from drawings, so they are an approximation too.",
+      "Like a student with a textbook, it is told what to aim for: for each letter it sees where its fingertips, knuckles and palm should be, and the angle every joint should reach, now, in a quarter of a second and in half a second, and it is paid for getting close. Getting there smoothly and in time is its own work. The first five versions were never shown the angles and had to work them out from where the fingertips should go. The best of them learned slow letters and then whole words, but it never found G and H, and when the lessons changed under it, it forgot P and Q. With the angles, this one learned slow single letters, then words at a letter a second, then the last lesson at 0.85 seconds a letter, with doubled letters bounced and J and Z traced in the air. Those two, the only letters drawn in the air, are still its weak spots.",
+      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: 270 numbers in, three layers of 256, and a target for each of the 25 joints out, 25 times a second. Target shows, in blue, the shape it is reaching for; Teacher hands the joints to the perfect signer it was scored against. The 26 handshapes were posed by hand from drawings, so they are an approximation too.",
     ],
     play: {
       src: "/games/fingerspell/index.html",
@@ -450,6 +462,7 @@ export const WORKS: Record<string, Work> = {
   },
   lightbulb: {
     id: "lightbulb",
+    unity: "Lightbulb",
     title: "Lightbulb",
     catalogue: "unity_ml-agents_exhibits · Lightbulb",
     medium: "2026 · Unity ML-Agents, C#, two agents trained together with PPO · the trained networks run here in JavaScript",
@@ -469,6 +482,7 @@ export const WORKS: Record<string, Work> = {
   },
   "soccer-twos": {
     id: "soccer-twos",
+    unity: "SoccerTwos",
     title: "Soccer Twos",
     catalogue: "unity_ml-agents_exhibits · after the ML-Agents SoccerTwos example",
     medium: "2026 · Unity ML-Agents, C#, trained with MA-POCA and self-play · the trained network runs here in JavaScript",
@@ -477,7 +491,7 @@ export const WORKS: Record<string, Work> = {
     tag: "Trained agents, Canvas",
     label: [
       "Two blue cubes against two purple ones, on a walled pitch with glass above the boards. All four run the same brain. Each sees fourteen rays, eleven fanned out ahead and three behind, that say whether they hit the ball, a goal, a wall, a teammate or an opponent, plus how high the ball is and a compass that points to it. Ten times a second each chooses how to run, sidestep and turn, and whether a kick goes along the grass or is chipped over somebody's head. Running into the ball is what kicks it.",
-      "It is a rebuild of Unity's SoccerTwos example, trained the same way: each pair is paid as a team, and the brain learns by playing older copies of itself. It took five runs. Left to itself, it settled into a 0–0 truce. A fee for moving the ball toward the other goal, faded out over the first few million steps, broke that; then it kept losing the ball between its rays, so it got the compass. That version learned to play but was timid. A goal it scored was worth less the longer the game went on, a goal against always cost the full amount, so late in a game it would park in its own net and wait for the whistle. Now a goal is worth the same either way, every second without one costs both teams a little, and nobody can stand behind their own goal line.",
+      "It is a rebuild of Unity's SoccerTwos example, trained the same way: each pair is paid as a team, and the brain learns by playing older copies of itself. It took six runs. Left to itself, it settled into a 0–0 truce. A fee for moving the ball toward the other goal, faded out over the first few million steps, broke that; then it kept losing the ball between its rays, so it got the compass. That version learned to play but was timid. A goal it scored was worth less the longer the game went on, a goal against always cost the full amount, so late in a game it would park in its own net and wait for the whistle. Then a goal was made worth the same either way, every second without one was made to cost both teams a little, and nobody could stand behind their own goal line. That made them braver, but a ball that stopped far from everyone could still sit for half a minute while both sides held their positions, so the last run added a toll that only runs while the ball sits untouched. Now someone usually goes for it within a few seconds; you may still catch them hesitating, waiting to see where the play will go.",
       "Here the network runs in plain JavaScript, with its weights copied out of the trained model and stored as 8-bit numbers: its last three looks, 363 numbers, go in, through two layers of 512, and four choices come out. Sure takes its top choice each time; Dice rolls them from its odds, the way it played in training. You play hands you a blue player.",
     ],
     play: {
@@ -488,6 +502,7 @@ export const WORKS: Record<string, Work> = {
   },
   frog: {
     id: "frog",
+    unity: "Frog",
     title: "Frog",
     catalogue: "unity_ml-agents_exhibits · Frog",
     medium: "2026 · Unity ML-Agents, C#, trained with PPO and a curriculum on a camera · the trained network runs here in JavaScript",
@@ -496,8 +511,8 @@ export const WORKS: Record<string, Work> = {
     tag: "Trained agent, camera",
     label: [
       "A green frog on a lily pad, with a camera between its eyes. That picture, 84 by 84 grey pixels, this moment and the one just before, is all it knows of the flies; it also knows how far its head is tilted and whether its tongue is out. It turns, tilts its head and flicks its tongue. The tongue leaves a moment after it decides and flies straight where the frog was looking, a metre at most, so a fly that's moving has to be led.",
-      "Its first try at learning gave up. A tongue flicked at random hits a fly about once in two hundred tries, and every flick cost a little, so it learned to stop flicking at all. The second try paid a little for a near miss and let it flick for free while the flies hung still. It spent a million and a half steps flicking at nothing, then found its aim, and passed the first lesson after three and a half million. When the flies began to drift it was landing almost half its flicks.",
-      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: two layers that read the picture, then three of 256, and out come a turn, a tilt and whether to flick, 25 times a second. The picture it sees is drawn again here, ray by ray, as the camera in Unity drew it. In testing it caught about ten flies in thirty seconds of hovering flies and eight once they drift; faster flies are lessons it hasn't had yet.",
+      "Its first try at learning gave up. A tongue flicked at random hits a fly about once in two hundred tries, and every flick cost a little, so it learned to stop flicking at all. The second try paid a little for a near miss and let it flick for free while the flies hung still. It spent a million and a half steps flicking at nothing, then found its aim, and passed the first lesson after three and a half million. When the flies began to drift it was landing almost half its flicks. When they began to buzz it stalled: about a fifth of its flicks land, about what you'd get aiming at where a fly is rather than where it's going. Twice there, one bad step of training left it spinning on its pad, staring at the sky, and it had to be rolled back to an earlier brain; this is the one from 23 million steps.",
+      "Here the network runs in plain JavaScript, with its weights copied out of the trained model: two layers that read the picture, then three of 256, and out come a turn, a tilt and whether to flick, 25 times a second. The picture it sees is drawn again here, ray by ray, as the camera in Unity drew it. In testing it caught about thirteen flies in thirty seconds of hovering flies, nine once they drift and seven once they buzz; zippy and pro flies are lessons it hasn't had yet.",
     ],
     play: {
       src: "/games/frog/index.html",
@@ -505,8 +520,33 @@ export const WORKS: Record<string, Work> = {
       needs: "Watch it hunt, or click the pond to let a fly go. Lesson steps through hovering, drifting, buzzing, zippy and pro flies; Speed has a slow motion for the tongue. Its eyes shows the grey picture it hunts by, and Camera switches to behind it, orbiting or its own eye.",
     },
   },
+  cipher: {
+    id: "cipher",
+    title: "Cipher",
+    catalogue: "numpy_cipher_agents · after Abadi & Andersen, Google Brain, 2016",
+    medium: "2026 · three small neural networks trained against each other in numpy, the way the 2016 paper did it · they run here in JavaScript",
+    created: "2026-12-07T10:07",
+    art: "cipher",
+    tag: "Trained agents, Canvas",
+    label: [
+      "Three cubes in three rooms. The pink one, Alice, is handed a secret message, four bits, and a key, four more, and lights four lamps on a wire that runs over the hallway to the room on the other side. There the blue one, Bob, has the same key and has to say what the message was. In the hallway the purple one, Eve, sees the lamps too, but not the key, and has to guess. Alice and Bob win when Bob is right and Eve does no better than a coin flip; Eve wins by being right. Nobody told any of them what a cipher is.",
+      "It began as three agents trained by reward alone, like the others here, and never got going: to use the key, Alice and Bob would have to start at the same moment, and every half step toward it scored worse than talking in plain sight, which Eve could read, or saying nothing at all, which they tried. So they were trained the way the paper that inspired them did it, with Bob's and Eve's mistakes flowing straight back through the lamps into Alice. In about twelve thousand steps of training they went from babbling, through a silence, to a code. Bob reads 98% of the bits (92% of whole messages) and Eve 53% (11%), where a coin flip gets 50% (6%); a new Eve, trained afterwards against the finished Alice, did about the same. It isn't the one-time pad, the textbook answer: each lamp mixes all four bits of the message with all four of the key.",
+      "A second trio kept each key for eight rounds, with an Eve who remembers the last one. A reused key is fatal to the one-time pad, since one round of message and lamps gives the key away; Alice's code leaks less, and a new Eve reads 83% of the bits once a key comes round again. All three networks run here in plain JavaScript, with their weights copied out: Key switches between the two trios, Brain steps back through training, and You're Eve hands you the hallway.",
+    ],
+    links: [
+      { label: "The 2016 paper: Learning to Protect Communications with Adversarial Neural Cryptography (arXiv)", href: "https://arxiv.org/abs/1610.06918" },
+      { label: "Training code (numpy)", href: "https://github.com/afewvowels/numpy_cipher_agents" },
+      { label: "The Unity scene, and the ML-Agents runs that stalled", href: "https://github.com/afewvowels/unity_ml-agents_exhibits/tree/main/unity_ml-agents_exhibits/Assets/Exhibits/Cipher" },
+    ],
+    play: {
+      src: "/games/cipher/index.html",
+      title: "Cipher",
+      needs: "Watch them pass messages; Key switches between a new key every round and one kept for eight, and Brain steps back through training. You're Eve hides the message and the key: guess from the lamps, then Guess. Code book shows Alice's whole code for the current key.",
+    },
+  },
   walker: {
     id: "walker",
+    unity: "Walker",
     title: "Walker",
     catalogue: "unity_ml-agents_exhibits · Walker",
     medium: "2026 · Unity ML-Agents, C#, PhysX, trained with PPO · runs here as a Unity WebGL build",
@@ -515,13 +555,13 @@ export const WORKS: Record<string, Work> = {
     tag: "Trained agent, Unity WebGL",
     label: [
       "A plaster mannequin of fourteen jointed pieces, hips to forearms, with no animation at all. Fifteen times a second a network reads how every piece is moving and where the red marker is, and sets a target angle and a strength for each of thirteen joints; the physics does the rest. Click the floor to move the marker, and choose how fast it should go.",
-      "It learned to walk in four tries, and each one found a way round the rules. The first was paid for heading at the marker with its head, so it shuffled sideways with its neck turned and its back leaning far back. The second had to face the marker with its hips and stand up straight, so it planted one foot and dragged itself along with the other. The third was paid for taking turns with its feet, so it took three tiny hitches a second and kept on dragging. The fourth only counted a step that moved the foot a quarter of a metre toward the marker. After thirty million steps it walks.",
+      "It learned to walk in four tries, and each one found a way round the rules. The first was paid for heading at the marker with its head, so it shuffled sideways with its neck turned and its back leaning far back. The second had to face the marker with its hips and stand up straight, so it planted one foot and dragged itself along with the other. The third was paid for taking turns with its feet, so it took three tiny hitches a second and kept on dragging. The fourth only counted a step that moved the foot a quarter of a metre toward the marker. After thirty million steps it walked, but only ever at one pace; a fifth run kept changing the speed it was asked for, and taught it to pivot, hurry and slow down on command.",
       "The other agents here run in small JavaScript copies of their worlds. This one can't: its body lives in Unity's physics engine, so this is Unity itself, built for the web, brain and all.",
     ],
     play: {
       src: "/games/walker/index.html",
       title: "Walker",
-      needs: "A 17 MB download. Click or tap the floor to move the red marker; Stroll, Walk and Run set its pace, and Reset stands it up again. It gets back up by itself a moment after a fall.",
+      needs: "A 15 MB download. Click or tap the floor to move the red marker; Stroll, Walk and Run set its pace, and Reset stands it up again. It gets back up by itself a moment after a fall.",
     },
   },
 };
@@ -564,7 +604,7 @@ const HUNG: Gallery[] = [
     works: ["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"],
     plinths: [2],
     floorPlinths: true,
-    archive: ["fingerspell", "lightbulb", "soccer-twos", "frog", "walker"],
+    archive: ["fingerspell", "lightbulb", "soccer-twos", "frog", "walker", "cipher"],
     rotation: { from: "2026-12-07" },
     plan: { x: 310, y: 175, w: 270, h: 132 },
   },
@@ -609,6 +649,28 @@ export function getGallery(slug: string): Gallery | undefined {
 }
 
 export const galleryHref = (g: Gallery) => (g === ENTRANCE ? "/" : `/galleries/${g.slug}`);
+
+/** The site's own repo, and the Unity project the trained agents come from (both public) */
+export const SITE_REPO = "https://github.com/afewvowels/nextjs_keithbsmithcom";
+export const UNITY_REPO = "https://github.com/afewvowels/unity_ml-agents_exhibits";
+
+/**
+ * Links to a work's code on GitHub, straight to its folder: the browser version in this repo's
+ * public/games/<folder> (from its `play.src`), and for a trained agent its training project in
+ * the Unity repo's Assets/Exhibits/<unity>.
+ */
+export function sourceLinks(w: Work): Link[] {
+  const out: Link[] = [];
+  const web = w.play && /^\/games\/([^/]+)\//.exec(w.play.src);
+  if (web) out.push({ label: w.unity ? "Web version" : "Code on GitHub", href: `${SITE_REPO}/tree/main/public/games/${web[1]}` });
+  if (w.unity) {
+    out.push({
+      label: "Unity training project",
+      href: `${UNITY_REPO}/tree/main/unity_ml-agents_exhibits/Assets/Exhibits/${w.unity}`,
+    });
+  }
+  return out;
+}
 
 export const archiveHref = (g: Gallery) => `/galleries/${g.slug}/archive`;
 

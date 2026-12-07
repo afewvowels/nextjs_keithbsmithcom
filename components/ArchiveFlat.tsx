@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ViewToggle from "./ViewToggle";
+import PlayFrame from "./PlayFrame";
 import WorkDetails, { Picture } from "./WorkDetails";
 import { GALLERIES, archiveHref, archiveItems, galleryHref, type ArchiveItem, type Gallery } from "@/lib/museum";
 
@@ -16,9 +17,16 @@ function Item({ it }: { it: ArchiveItem }) {
         <small>{w.tag}</small>
       </summary>
       <div className="body">
-        <div className={`plate${wrap}`}>
-          <Picture work={w} />
-        </div>
+        {/* a game's picture plays it, like ▶ Play under its label (a wrapped one isn't ready) */}
+        {w.play && !w.wrapped ? (
+          <PlayFrame play={w.play} className="plate">
+            <Picture work={w} />
+          </PlayFrame>
+        ) : (
+          <div className={`plate${wrap}`}>
+            <Picture work={w} />
+          </div>
+        )}
         <span className={it.onView ? "chip on" : "chip"}>{it.onView ? "On view" : "Archived"}</span>
         <p className="meta">
           {w.catalogue}

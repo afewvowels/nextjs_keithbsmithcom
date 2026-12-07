@@ -102,7 +102,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const params = new URLSearchParams(location.search);
 
 /* ---------------- The frog (as FrogAgent.cs; runs on, no 30 s episodes) ---------------- */
-const TRAINED = 1;                      // lessons it has passed or is on: Hover, Drift
+const TRAINED = 2;                      // the last lesson it trained on (Hover, Drift passed; Buzz trained, not passed)
 let lessonIdx = Math.max(0, LESSONS.findIndex(([n]) => n.toLowerCase() === (params.get("lesson") || "drift").toLowerCase()));
 const fr = makeFrog((Math.random() * 4294967296) >>> 0);
 let older = null, newer = null, steps = 0, paused = false, gulp = 0, wasHeld = false;
@@ -114,7 +114,7 @@ let lastStatus = "";
 const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
 function lessonNote() {
   const [name] = LESSONS[lessonIdx];
-  return lessonIdx <= TRAINED ? `${name} lesson` : `${name} lesson · new to it: it trained up to Drift`;
+  return lessonIdx <= TRAINED ? `${name} lesson` : `${name} lesson · new to it: it trained up to ${LESSONS[TRAINED][0]}`;
 }
 function score() {
   const hit = fr.flicks ? Math.round(100 * fr.catches / fr.flicks) : 0;

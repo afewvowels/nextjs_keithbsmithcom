@@ -7,7 +7,9 @@
 // right, the camera looking along +Z, so this right hand shows its palm to the camera (palm normal −Z).
 "use strict";
 
-const JOINTS = 25, KEYPOINTS = 10, OBS_SIZE = 195, DT = 0.02, DECISION_PERIOD = 2;
+// Observations: 195 for brains up to fingerspell-05; 270 from fingerspell-06, which also sees the target joint
+// angles (now, +0.25 s, +0.5 s). makeBrain works out which from the weights; observe() fills either.
+const JOINTS = 25, KEYPOINTS = 10, OBS_SIZE = 195, OBS_SIZE_ANGLES = 270, DT = 0.02, DECISION_PERIOD = 2;
 const JOINT_NAMES = [
   "armTilt", "armPitch", "armTwist", "wristFlex", "wristSide",
   "thumbSweep", "thumbLift", "thumbMcp", "thumbIp",
@@ -203,13 +205,14 @@ class Signer {
   }
   refresh() {
     this.pose = solve(this.hand.angle);
-    this.targets = LOOKAHEAD.map((dt) => solve(this.timeline.targetAt(this.shapes, this.clock + dt, this.q.slice())));
+    this.targetAngles = LOOKAHEAD.map((dt) => this.timeline.targetAt(this.shapes, this.clock + dt, this.q.slice()));
+    this.targets = this.targetAngles.map((q) => solve(q));
   }
   settled() {
     const i = this.timeline.indexAt(this.clock);
     return i < 0 ? 0 : clamp((this.clock - this.timeline.entries[i].start) / GRACE, 0, 1);
   }
-  observe(out = new Float32Array(OBS_SIZE)) {
+  observe(size = OBS_SIZE, out = new Float32Array(size)) {
     let k = 0;
     for (let i = 0; i < JOINTS; i++) out[k++] = normalize(i, this.hand.angle[i]);
     for (let i = 0; i < JOINTS; i++) out[k++] = this.hand.speed[i] / MAX_SPEED[i];
@@ -218,12 +221,14 @@ class Signer {
       for (let c = 0; c < 3; c++) out[k++] = p.palmNormal[c];
       for (let c = 0; c < 3; c++) out[k++] = p.palmUp[c];
     }
+    if (size === OBS_SIZE_ANGLES)
+      for (const q of this.targetAngles) for (let i = 0; i < JOINTS; i++) out[k++] = normalize(i, q[i]);
     out[k++] = this.settled();
     return out;
   }
   /** One 50 Hz step. decide(obs) → 25 actions, asked every DECISION_PERIOD steps, held in between. */
   step(decide) {
-    if (this.steps % DECISION_PERIOD === 0) this.action.set(decide(this.observe()));
+    if (this.steps % DECISION_PERIOD === 0) this.action.set(decide(this.observe(decide.obsSize || OBS_SIZE)));
     this.steps++;
     this.hand.setTargets(this.action);
     this.hand.step(DT);
@@ -238,7 +243,7 @@ class Signer {
     }
     err /= KEYPOINTS;
     const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    const match = 0.5 * Math.exp(-err / 0.05) + 0.5 * Math.exp(-err / 0.01);
+    const match = 0.2 * Math.exp(-err / 0.15) + 0.4 * Math.exp(-err / 0.05) + 0.4 * Math.exp(-err / 0.01);
     const facing = ((dot(this.pose.palmNormal, t.palmNormal) + 1) / 2) ** 2 * (dot(this.pose.palmUp, t.palmUp) + 1) / 2;
     this.lastMatch = match * facing;
     this.lastError = err;
@@ -253,16 +258,20 @@ class Signer {
 }
 
 /* ---------- The brain: ML-Agents PPO, 195 → 256 → 256 → 256 (swish) → 25 means ---------- */
-// Weights in order: normalizer mean (195), normalizer divisor (195), then each layer's weight and bias.
+// Weights in order: normalizer mean (obs), normalizer divisor (obs), then each layer's weight and bias.
 // Deterministic: the mean, clipped to ±3 and divided by 3, as the exported model's deterministic output.
 function makeBrain(w, hidden = 256) {
+  // the number of observations, from the number of weights (2n for the normalizer + hidden × n for layer 1)
+  const fixed = hidden + 2 * (hidden * hidden + hidden) + JOINTS * hidden + JOINTS;
+  const OBS = (w.length - fixed) / (2 + hidden);
+  if (OBS !== OBS_SIZE && OBS !== OBS_SIZE_ANGLES) throw new Error(`brain has ${w.length} numbers: not a Fingerspell brain`);
   let o = 0;
   const take = (n) => { const a = w.subarray(o, o + n); o += n; return a; };
-  const mean = take(OBS_SIZE), div = take(OBS_SIZE);
-  const W1 = take(hidden * OBS_SIZE), b1 = take(hidden), W2 = take(hidden * hidden), b2 = take(hidden);
+  const mean = take(OBS), div = take(OBS);
+  const W1 = take(hidden * OBS), b1 = take(hidden), W2 = take(hidden * hidden), b2 = take(hidden);
   const W3 = take(hidden * hidden), b3 = take(hidden), Wm = take(JOINTS * hidden), bm = take(JOINTS);
   if (o !== w.length) throw new Error(`brain has ${w.length} numbers, expected ${o}`);
-  const x = new Float32Array(OBS_SIZE), h1 = new Float32Array(hidden), h2 = new Float32Array(hidden), h3 = new Float32Array(hidden);
+  const x = new Float32Array(OBS), h1 = new Float32Array(hidden), h2 = new Float32Array(hidden), h3 = new Float32Array(hidden);
   const out = new Float64Array(JOINTS);
   const swish = (v) => v / (1 + Math.exp(-v));
   function layer(W, b, inp, n, m, dst) {
@@ -272,9 +281,9 @@ function makeBrain(w, hidden = 256) {
       dst[j] = swish(s);
     }
   }
-  return function decide(obs) {
-    for (let i = 0; i < OBS_SIZE; i++) x[i] = clamp((obs[i] - mean[i]) / div[i], -5, 5);
-    layer(W1, b1, x, hidden, OBS_SIZE, h1);
+  function decide(obs) {
+    for (let i = 0; i < OBS; i++) x[i] = clamp((obs[i] - mean[i]) / div[i], -5, 5);
+    layer(W1, b1, x, hidden, OBS, h1);
     layer(W2, b2, h1, hidden, hidden, h2);
     layer(W3, b3, h2, hidden, hidden, h3);
     for (let j = 0; j < JOINTS; j++) {
@@ -283,7 +292,9 @@ function makeBrain(w, hidden = 256) {
       out[j] = clamp(s, -3, 3) / 3;
     }
     return out;
-  };
+  }
+  decide.obsSize = OBS;
+  return decide;
 }
 
 function f16ToF32(u) {
@@ -296,5 +307,5 @@ function f16ToF32(u) {
 }
 
 if (typeof module !== "undefined")
-  module.exports = { JOINTS, JOINT_NAMES, LOW, HIGH, MAX_SPEED, OBS_SIZE, DT, KEYPOINTS, ARM_RADIUS, solve, overlap, Hand,
+  module.exports = { JOINTS, JOINT_NAMES, LOW, HIGH, MAX_SPEED, OBS_SIZE, OBS_SIZE_ANGLES, DT, KEYPOINTS, ARM_RADIUS, solve, overlap, Hand,
     prepareShapes, Timeline, Signer, makeBrain, f16ToF32, normalize };

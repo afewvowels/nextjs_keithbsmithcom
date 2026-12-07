@@ -30,7 +30,7 @@ function stream(lesson) {
   }
   const words = [];
   for (let i = 0; i < 8; i++) words.push(lesson === 2 && rand() < 0.4 ? pick(MOTION_WORDS) : pick(WORDS));
-  return { text: words.join(" "), hold: lesson === 1 ? 1.0 : 0.75 };
+  return { text: words.join(" "), hold: lesson === 1 ? 1.0 : 0.85 };
 }
 
 function run(policy, lesson) {
@@ -57,10 +57,11 @@ function run(policy, lesson) {
   return { reward30: total / episodes, mean, letters };
 }
 
-const names = ["slow letters (2 s)", "words (1 s)", "fluent: J, Z, doubles (0.75 s)"];
+const names = ["slow letters (2 s)", "words (1 s)", "fluent: J, Z, doubles (0.85 s)"];
 for (let lesson = 0; lesson < 3; lesson++) {
   const b = run("brain", lesson), t = run("teacher", lesson);
-  console.log(`\n${names[lesson]}: mean match once settled  brain ${(b.mean * 100).toFixed(0)}%  perfect signer ${(t.mean * 100).toFixed(0)}%`);
+  console.log(`\n${names[lesson]}: mean match once settled  brain ${(b.mean * 100).toFixed(0)}%  perfect signer ${(t.mean * 100).toFixed(0)}%` +
+    `   (match reward per 30 s: brain ${b.reward30.toFixed(1)}, perfect ${t.reward30.toFixed(1)})`);
   console.log("  weakest:", b.letters.slice(0, 6).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(", "));
   console.log("  best:   ", b.letters.slice(-6).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(", "));
 }

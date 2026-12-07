@@ -6,8 +6,9 @@ Usage: python build.py <brain .onnx> <Handshapes.json> <out index.html>
     ../unity_ml-agents_exhibits/unity_ml-agents_exhibits/Assets/Exhibits/Fingerspell/Handshapes.json ^
     public/games/fingerspell/index.html
 
-The brain is the ML-Agents policy: 195 observations (normalized by the running mean and spread saved in
-the model) -> 256 -> 256 -> 256 swish -> 25 joint targets, used deterministically (the mean). Its layers
+The brain is the ML-Agents policy: 195 observations (up to fingerspell-05) or 270 (from fingerspell-06,
+which also sees the target joint angles), normalized by the running mean and spread saved in the model,
+-> 256 -> 256 -> 256 swish -> 25 joint targets, used deterministically (the mean). Its layers
 are stored as float16, the normalizer as float32. The hand it moves is FingerspellHand.cs +
 FingerspellShapes.cs + FingerspellAgent.cs, copied into src/core.js. Handshapes.json is the 26 letters
 plus Rest; rebuild after tuning them in Unity's pose tuner (and after training on the new shapes).
@@ -33,8 +34,9 @@ mu = "action_model._continuous_distribution.mu."
 layers = [W[pre + "0.weight"], W[pre + "0.bias"], W[pre + "2.weight"], W[pre + "2.bias"],
           W[pre + "4.weight"], W[pre + "4.bias"], W[mu + "weight"], W[mu + "bias"]]
 got = [l.shape for l in layers]
-expect = [(256, 195), (256,), (256, 256), (256,), (256, 256), (256,), (25, 256), (25,)]
-assert got == expect and mean.shape == (195,) and div.shape == (195,), f"not a Fingerspell brain: {got}"
+n_obs = mean.shape[0]
+expect = [(256, n_obs), (256,), (256, 256), (256,), (256, 256), (256,), (25, 256), (25,)]
+assert n_obs in (195, 270) and got == expect and div.shape == (n_obs,), f"not a Fingerspell brain: {got}"
 norm = np.concatenate([mean, div]).astype(np.float32)
 flat = np.concatenate([l.astype(np.float32).ravel() for l in layers]).astype(np.float16)
 
@@ -51,4 +53,4 @@ html = html.replace("%%SHAPES%%", json.dumps(shapes, separators=(",", ":")))
 html = html.replace("%%RUN%%", onnx_path.parent.name if onnx_path.parent.name.startswith("fingerspell") else onnx_path.stem)
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(html, encoding="utf-8")
-print(out, len(html.encode()), "bytes;", flat.size, "weights")
+print(out, len(html.encode()), "bytes;", flat.size, "weights;", n_obs, "observations")

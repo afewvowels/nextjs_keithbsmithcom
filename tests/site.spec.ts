@@ -69,6 +69,62 @@ test("phones get the flat gallery instead of the room", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Games & Mods", level: 1 })).toBeVisible();
 });
 
+test("a game keeps playing when the window crosses the phone breakpoint, both ways", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground#doom-clone");
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  const theatre = page.locator(".theatre");
+  await expect(theatre).toHaveClass(/on/);
+
+  // narrow: the room is hidden, but the screening room fills the screen with its Close bar
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(page.locator(".museum")).toBeHidden();
+  await expect(theatre).toBeVisible();
+  await expect(theatre.getByRole("button", { name: "Close" })).toBeVisible();
+  const phone = await page.locator(".theatre iframe").boundingBox();
+  expect(phone?.width).toBe(390);
+
+  // wide again: back in its window over the room
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(theatre).toHaveClass(/on/);
+  await expect(page.locator(".museum")).toBeVisible();
+  await theatre.getByRole("button", { name: "Close" }).click();
+  await expect(theatre).not.toHaveClass(/on/);
+  await expect(panel(page)).toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test("phones play in the screening room too, with a way out", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/galleries/ai-playground");
+  await page.locator("#doom-clone").getByRole("button", { name: "▶ Play" }).click();
+  const theatre = page.locator(".theatre");
+  await expect(theatre).toHaveClass(/on/);
+  await expect(page).toHaveURL(/\/galleries\/ai-playground$/);   // not off to the bare game page
+  await theatre.getByRole("button", { name: "Close" }).click();
+  await expect(theatre).not.toHaveClass(/on/);
+  await expect(page.locator(".flat")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("on phones, a game's picture plays it too", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/galleries/ai-playground");
+  await page.locator("#doom-clone").getByRole("button", { name: "Play Doom Clone" }).click();
+  const theatre = page.locator(".theatre");
+  await expect(theatre).toHaveClass(/on/);
+  await theatre.getByRole("button", { name: "Close" }).click();
+  await expect(theatre).not.toHaveClass(/on/);
+  // only games get a playable picture
+  const rows = await page.locator(".flat-work").evaluateAll((els) =>
+    els.map((e) => [!!e.querySelector(".fr.playable"), !!e.querySelector(".play-btn")]),
+  );
+  for (const [picture, button] of rows) expect(picture).toBe(button);
+  expect(errors).toEqual([]);
+});
+
 test("unknown rooms are a 404 with the empty plinth", async ({ page }) => {
   const res = await page.goto("/galleries/inventory-system");
   expect(res?.status()).toBe(404);
@@ -135,6 +191,11 @@ test("the Doom Clone plays in the screening room", async ({ page }) => {
   const game = page.frameLocator(".theatre iframe");
   await expect(game.locator("canvas#view")).toBeAttached();
   await expect(game.getByRole("button", { name: "New level" })).toBeVisible();
+  // two agents: Level 2 brings the ammo readout
+  await expect(game.getByRole("button", { name: "Level 1" })).toHaveAttribute("aria-pressed", "true");
+  await game.getByRole("button", { name: "Level 2" }).click();
+  await expect(game.getByRole("button", { name: "Level 2" })).toHaveAttribute("aria-pressed", "true");
+  await expect(game.locator("#ammo")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
@@ -470,7 +531,7 @@ test("phones get the archive as two lists, Gallery and Archived", async ({ page 
   await page.goto("/galleries/ai-playground/archive");
   await expect(page.locator(".flat-archive")).toBeVisible();
   await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
-  await expect(page.locator(".arc-item")).toHaveCount(13);
+  await expect(page.locator(".arc-item")).toHaveCount(14);
   await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
   await expect(page.locator("#biplane .plate")).toBeVisible();
 });
@@ -542,7 +603,7 @@ test("Soccer Twos waits in the archive, and its four players take the pitch in t
   const game = page.frameLocator(".theatre iframe");
   await expect(game.locator("canvas#pitch")).toBeAttached();
   await expect(game.locator("#score")).toContainText("Blue");
-  await expect(game.locator("#brainlabel")).toContainText("soccer-05");
+  await expect(game.locator("#brainlabel")).toContainText("soccer-06");
   await game.getByRole("button", { name: "You play" }).click();
   await expect(game.locator("#status")).toContainText("You're Blue A");
   await game.getByRole("button", { name: "Brain: sure" }).click();
@@ -567,14 +628,15 @@ test("the Frog waits in the archive, and hunts flies in the screening room", asy
   await expect(game.locator("#score")).toContainText(/[1-9]\d* fl(y|ies) ·/, { timeout: 20_000 });
   await game.getByRole("button", { name: "Lesson: Drift" }).click();
   await expect(game.getByRole("button", { name: "Lesson: Buzz" })).toBeVisible();
-  await expect(game.locator("#status")).toContainText("new to it");
+  await game.getByRole("button", { name: "Lesson: Buzz" }).click();
+  await expect(game.locator("#status")).toContainText("new to it: it trained up to Buzz");
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
 });
 
 test("the Walker waits in the archive, and walks to the marker in the screening room", async ({ page }) => {
-  /* a 17 MB Unity WebGL build, run on the CPU's software WebGL in headless Chrome: give it time */
+  /* a 15 MB Unity WebGL build, run on the CPU's software WebGL in headless Chrome: give it time */
   test.setTimeout(150_000);
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground/archive#walker");
@@ -595,23 +657,105 @@ test("the Walker waits in the archive, and walks to the marker in the screening 
   expect(errors).toEqual([]);
 });
 
+test("Cipher waits in the archive, and Alice, Bob and Eve pass messages in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#cipher");
+  await expect(panel(page).getByRole("heading", { name: "Cipher", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#room")).toBeAttached();
+  await expect(game.locator("#paper")).toContainText("98.0%");
+  await game.getByRole("button", { name: "You're Eve" }).click();
+  await expect(game.locator("#status")).toContainText("Your turn, Eve", { timeout: 10_000 });
+  await game.getByRole("button", { name: "Bit 1: off" }).click();
+  await expect(game.getByRole("button", { name: "Bit 1: on" })).toBeVisible();
+  await game.getByRole("button", { name: "Guess" }).click();
+  await expect(game.locator("#score")).toContainText("round 1");
+  await expect(game.locator("#status")).toContainText("The message was");
+  await game.getByRole("button", { name: "Key: new every round" }).click();
+  await expect(game.locator("#paper")).toContainText("74.6%");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+/** Plays `n` rounds of the Cipher page's own round logic (its step() function) in one go, and tallies them.
+    Each step(5) call finishes the stage it's in, so 800 rounds take a fraction of a second. */
+async function playCipher(page: Page, n: number) {
+  return page.evaluate(`(() => {
+    resetScore();
+    const keys = new Set();
+    let newKey = 0, same = 0, eveNew = 0, eveSame = 0, eveSameExact = 0;
+    for (let i = 0; i < 50 * ${n} && rounds < ${n}; i++) {
+      const before = rounds;
+      step(5);
+      if (rounds === before) continue;
+      keys.add(key);
+      if (sameKey) { same++; eveSame += bitsRight(eveG, msg); eveSameExact += eveG === msg ? 1 : 0; }
+      else { newKey++; eveNew += bitsRight(eveG, msg); }
+    }
+    return { rounds, bob: bobSum / (rounds * 4), eve: eveSum / (rounds * 4), distinctKeys: keys.size, newKey, same,
+      eveOnNew: newKey ? eveNew / (newKey * 4) : 0, eveOnSame: same ? eveSame / (same * 4) : 0,
+      eveExactOnSame: same ? eveSameExact / same : 0 };
+  })()`) as Promise<{ rounds: number; bob: number; eve: number; distinctKeys: number; newKey: number; same: number;
+    eveOnNew: number; eveOnSame: number; eveExactOnSame: number }>;
+}
+
+test("Cipher with a new key every round: Bob reads Alice, Eve is near a coin flip", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/games/cipher/index.html");
+  await expect(page.getByRole("button", { name: "Key: new every round" })).toBeVisible();
+  const r = await playCipher(page, 800);
+  expect(r.rounds).toBe(800);
+  /* every round is a new key, so Eve never gets to use last round */
+  expect(r.same).toBe(0);
+  expect(r.distinctKeys).toBe(16);
+  /* trained: Bob 98.0% of bits, Eve 52.7% (a coin flip: 50%) */
+  expect(r.bob).toBeGreaterThan(0.95);
+  expect(r.eve).toBeGreaterThan(0.44);
+  expect(r.eve).toBeLessThan(0.6);
+  expect(errors).toEqual([]);
+});
+
+test("Cipher's held key is really held: it changes every 8 rounds, and Eve reads the repeats", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/games/cipher/index.html");
+  await page.getByRole("button", { name: "Key: new every round" }).click();
+  await expect(page.getByRole("button", { name: "Key: kept 8 rounds" })).toBeVisible();
+  const r = await playCipher(page, 800);
+  expect(r.rounds).toBe(800);
+  /* a new key on rounds 1, 9, 17, ...: 100 new keys, 700 repeats (once, the key never moved on and Eve
+     was never told it repeated, so she sat at a coin flip) */
+  expect(r.newKey).toBe(100);
+  expect(r.same).toBe(700);
+  expect(r.distinctKeys).toBeGreaterThan(8);
+  /* trained: Bob 93.8% of bits; Eve 52.2% on a key's first round, 74.6% (41.3% of whole messages) once it's reused */
+  expect(r.bob).toBeGreaterThan(0.88);
+  expect(r.eveOnNew).toBeLessThan(0.62);
+  expect(r.eveOnSame).toBeGreaterThan(0.68);
+  expect(r.eveExactOnSame).toBeGreaterThan(0.3);
+  expect(errors).toEqual([]);
+});
+
 test("the AI Playground rehangs itself daily, in the order the works were made", () => {
   const g = GALLERIES.find((x) => x.slug === "ai-playground")!;
   const day0 = rotate(g, "2026-12-07");
   expect(day0.works).toEqual(["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"]);
-  expect(day0.archive).toEqual(["walker", "soccer-twos", "fingerspell", "lightbulb", "frog"]);
+  expect(day0.archive).toEqual(["walker", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher"]);
   /* each day the oldest on view goes into the archive and the next newer one comes out */
   const day1 = rotate(g, "2026-12-08");
   expect(day1.works[0]).toBe("cube-guy");
   expect(day1.works[7]).toBe("walker");
-  expect(day1.archive).toEqual(["chameleon", "soccer-twos", "fingerspell", "lightbulb", "frog"]);
-  /* thirteen works, so it comes round again every thirteen days */
-  expect(rotate(g, "2026-12-20").works).toEqual(day0.works);
+  expect(day1.archive).toEqual(["chameleon", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher"]);
+  /* fourteen works, so it comes round again every fourteen days */
+  expect(rotate(g, "2026-12-21").works).toEqual(day0.works);
   /* every work on the walls or in the archive, never both, never twice */
   for (let d = 7; d < 30; d++) {
     const r = rotate(g, `2026-12-${String(d).padStart(2, "0")}`);
     const all = [...r.works, ...(r.archive ?? [])];
-    expect(new Set(all).size).toBe(13);
+    expect(new Set(all).size).toBe(14);
     expect(all.every((id) => id && WORKS[id])).toBe(true);
   }
   /* works in progress stay wrapped in the archive */
@@ -656,4 +800,51 @@ test("desktop visitors can switch to the list view and back, and it's remembered
   await expect(page.locator(".archive .parcel").first()).toBeAttached();
   await expect(page.getByRole("button", { name: /Switch to list view/ })).toBeFocused();
   expect(errors).toEqual([]);
+});
+
+/* ---------- source links ---------- */
+
+test("a trained agent's label links to its code on GitHub: the web version and the Unity project", async ({ page }) => {
+  await page.goto("/galleries/ai-playground#chameleon");
+  const p = panel(page);
+  await expect(p.getByRole("link", { name: /Web version/ })).toHaveAttribute(
+    "href",
+    "https://github.com/afewvowels/nextjs_keithbsmithcom/tree/main/public/games/chameleon",
+  );
+  await expect(p.getByRole("link", { name: /Unity training project/ })).toHaveAttribute(
+    "href",
+    "https://github.com/afewvowels/unity_ml-agents_exhibits/tree/main/unity_ml-agents_exhibits/Assets/Exhibits/Chameleon",
+  );
+});
+
+test("the plaque beside each doorway points through it: Archive from a gallery, Gallery from an archive", async ({ page }) => {
+  await page.goto("/galleries/ai-playground");
+  await expect(page.locator(".door-sign")).toHaveText("← ARCHIVE");
+  await page.locator(".door-sign").click();
+  await expect(page).toHaveURL(/\/galleries\/ai-playground\/archive$/);
+  await expect(page.locator(".door-sign")).toHaveText("← GALLERY");
+  await page.locator(".door-sign").click();
+  await expect(page).toHaveURL(/\/galleries\/ai-playground$/);
+});
+
+test("clicking a track light swings it round to face the other way", async ({ page }) => {
+  await page.goto("/galleries/ai-playground");
+  const light = page.locator(".can3").first();
+  await expect(light).not.toHaveClass(/\br\b/);
+  await light.click({ force: true });
+  await expect(light).toHaveClass(/\br\b/);
+  await expect(panel(page)).not.toHaveClass(/open/);
+  await light.click({ force: true });
+  await expect(light).not.toHaveClass(/\br\b/);
+});
+
+test("tabbing to a wall plinth's label lights up the plinth, like a floor plinth", async ({ page }) => {
+  await page.goto("/galleries/3d-and-animation");
+  for (let n = 0; n < 30; n++) {
+    await page.keyboard.press("Tab");
+    if (await page.evaluate(() => document.activeElement?.matches("button.tag[data-i]"))) break;
+  }
+  const i = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.i);
+  await expect(page.locator(`.ped.front.kfocus[data-i="${i}"]`)).toHaveCount(1);
+  await expect(page.locator(`.ped.hot[data-i="${i}"]`).first()).toBeAttached();
 });

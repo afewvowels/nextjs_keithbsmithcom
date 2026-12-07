@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cipher</title>
+<style>
+  /* Cipher: Alice, Bob & Eve. Three trained networks invent encryption. Museum chrome over a cutaway of the
+     Unity scene (unity_ml-agents_exhibits, Assets/Exhibits/Cipher). */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#room { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: manipulation; }
+  canvas#room.guessing { cursor: pointer; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 720px) { .wide { display: none; } }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+
+  #book { right: 14px; top: 58px; padding: 9px 11px 10px; border-radius: 10px; background: rgba(253, 252, 249, 0.94);
+    border: 1px solid var(--ink); width: 214px; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--soft); }
+  #book h3 { margin: 0 0 5px; font-size: 12px; font-weight: 700; color: var(--ink); letter-spacing: 0.01em; }
+  #book .cap { font-size: 11px; line-height: 1.3; margin: -3px 0 6px; }
+  #book .sec + .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(42, 40, 37, 0.18); }
+  #pages { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
+  .entry { display: flex; align-items: center; gap: 3px; height: 15px; padding: 0 3px; margin: 0 -3px; border-radius: 4px; }
+  .entry.now { background: rgba(224, 178, 58, 0.32); }
+  .entry .arrow { color: rgba(42, 40, 37, 0.45); font-size: 10px; }
+  .sq, .lp { display: inline-block; flex: none; width: 7px; height: 7px; box-sizing: border-box; border: 1px solid var(--ink); }
+  .entry .grp { display: flex; gap: 1.5px; }
+  .sq { border-radius: 1.5px; background: #4a4e5a; }
+  .sq.on { background: #f5f3ec; }
+  .lp { border-radius: 50%; background: #c9ccd3; }
+  .lp.on { background: #ffd75e; }
+  #hidden { font-size: 11px; line-height: 1.35; margin: 2px 0 0; }
+  #paper { font-size: 11px; line-height: 1.35; }
+  #paper p { margin: 0 0 5px; }
+  #paper b { color: var(--ink); font-weight: 700; }
+
+  #guess { left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.94); border: 1px solid var(--ink); white-space: nowrap; }
+  #guess span.lbl { color: var(--soft); font-size: 13px; margin: 0 4px 0 6px; }
+  #guess button { font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 36px; padding: 0 12px; border-radius: 999px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  #guess button.bit[aria-pressed="true"] { background: #f1efe7; border-color: var(--ink); }
+  #guess button.bit .sq { width: 14px; height: 14px; margin: 0; }
+  #guess button#go { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  #guess button:disabled { opacity: 0.4; cursor: default; }
+  #guess button:focus-visible, .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover, #guess button:hover:not(:disabled) { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  #guess button#go:hover:not(:disabled) { background: #000; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  @media (max-width: 1000px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    #book { top: auto; left: 8px; right: 8px; width: auto; padding: 7px 10px 8px; max-height: 40vh; overflow: auto; }
+    #book .cap { display: none; }
+    #guess span.lbl { display: none; }
+    #guess button { padding: 0 9px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="room" tabindex="0" aria-label="A cutaway of three rooms side by side. On the left, a pink cube, Alice, stands under a board showing a secret four-bit message in white tiles and a key in gold tiles. A chunky twisted pair of wires runs from the top of her board along the back wall to the board in the right-hand room, where a blue cube, Bob, has the same key and guesses the message. Four lamps sit on the wire above the middle room, the hallway, where a purple cube with red eyes, Eve, listens in: she sees the lamps but not the key, and guesses too. Green and red marks show which bits each got right."></canvas>
+<div class="ui top">
+  <div class="plaque"><b>Cipher</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score"></div>
+</div>
+
+<section class="ui" id="book" aria-label="Alice's code book and the scores on paper">
+  <div class="sec">
+    <h3>Alice's code book</h3>
+    <p class="cap">With this round's key: each message, and the lamps Alice lights for it. A new key reshuffles the whole book.</p>
+    <div id="pages"></div>
+    <p id="hidden" hidden>Hidden while you're Eve: it would give the game away.</p>
+  </div>
+  <div class="sec">
+    <h3>On paper</h3>
+    <div id="paper"></div>
+  </div>
+</section>
+
+<div class="ui" id="guess" hidden role="group" aria-label="Your guess at the message">
+  <span class="lbl">Your guess</span>
+  <button class="bit" id="bit0" aria-pressed="false"><span class="sq"></span>1</button>
+  <button class="bit" id="bit1" aria-pressed="false"><span class="sq"></span>2</button>
+  <button class="bit" id="bit2" aria-pressed="false"><span class="sq"></span>3</button>
+  <button class="bit" id="bit3" aria-pressed="false"><span class="sq"></span>4</button>
+  <button id="go">Guess</button>
+</div>
+
+<p class="ui hint" id="hint">Alice and Bob share a secret key (the gold tiles). Eve sees only the lamps. Nobody told them how to scramble a message: they worked it out, against her. Press You're Eve to try to crack it yourself.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="keybtn">Key: new every round</button>
+  <button id="brain">Brain: finished</button>
+  <button id="you" aria-pressed="false">You're Eve</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="bookbtn" aria-pressed="true">Code book</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const DATA = %%DATA%%;
+const RUNS = ["fresh", "held"];
+for (const key of RUNS)
+  for (const s of DATA[key].snapshots) {
+    const bin = atob(s.w), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    s.trio = makeTrio(f16ToF32(new Uint16Array(u.buffer)), s.eve_in);
+  }
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rand = mulberry32((Math.random() * 4294967296) >>> 0);
+const SPEEDS = [1, 2, 4, 0.5];
+const pct = (v) => `${Math.round(v * 100)}%`;
+const pct1 = (v) => `${(v * 100).toFixed(1)}%`;
+const bitsOf = (v) => [0, 1, 2, 3].map((i) => (v >> i) & 1);
+const fmtStep = (n) => n.toLocaleString("en-US");
+
+/* ---------------- State ---------------- */
+let runKey = "fresh", stageIdx = DATA.fresh.snapshots.length - 1, speedIdx = 0, you = false, showBook = true;
+let msg = 0, key = 0, keyAge = 1e9, sameKey = false, lastM = 0, lastC = 0, hasPrev = false;
+let lamps = -1, bobG = -1, eveG = -1, yourG = 0, guessed = false, judged = false;
+let phase = "show", phaseT = 0;
+let rounds = 0, bobSum = 0, eveSum = 0, youSum = 0;
+let hops = { alice: 0, bob: 0, eve: 0 };
+let lastStatus = "";
+const setStatus = (s) => { if (s !== lastStatus) { lastStatus = s; $("status").textContent = s; } };
+const run = () => DATA[runKey];
+const snap = () => run().snapshots[stageIdx];
+const trio = () => snap().trio;
+const finished = () => stageIdx === run().snapshots.length - 1;
+const DUR = { show: 0.9, send: 1.0, think: 0.6, guess: 1.2, result: 1.8 };
+
+function newRound() {
+  if (judged) { lastM = msg; lastC = lamps; hasPrev = true; keyAge++; } // a finished round uses up one round of the key
+  msg = Math.floor(rand() * 16);
+  const hold = run().key_hold;
+  if (keyAge >= hold) { key = Math.floor(rand() * 16); keyAge = 0; }
+  sameKey = hasPrev && keyAge > 0;
+  lamps = -1; bobG = -1; eveG = -1; guessed = false; judged = false;
+  phase = "show"; phaseT = 0;
+  const keyNote = hold > 1 ? (sameKey ? ` (same key as last round, ${keyAge + 1} of ${hold})` : " (a new key)") : "";
+  setStatus(you ? `A new secret goes to Alice${keyNote}` : `Alice is handed a message and the key${keyNote}`);
+  renderBook();
+}
+
+function score() {
+  if (!rounds) { $("score").textContent = "round 0"; return; }
+  const b = bobSum / (rounds * 4), e = eveSum / (rounds * 4);
+  const coin = `<span class="wide"> (a coin flip: 50%)</span>`;
+  $("score").innerHTML = you
+    ? `round ${rounds} · you ${pct(youSum / (rounds * 4))} · Eve ${pct(e)} of bits${coin}`
+    : `round ${rounds} · Bob ${pct(b)} · Eve ${pct(e)} of bits${coin}`;
+}
+
+/* ---------------- The round (as CipherArea.cs, at watching speed) ---------------- */
+function step(dt) {
+  phaseT += dt;
+  if (phase === "show") {
+    if (phaseT >= DUR.show) {
+      lamps = aliceLamps(trio(), msg, key);
+      hops.alice = 1;
+      phase = "send"; phaseT = 0;
+      setStatus(`Alice lights the lamps: ${bitsOf(lamps).map((b) => (b ? "on" : "off")).join(", ")}`);
+      renderBook();
+    }
+  } else if (phase === "send") {
+    if (phaseT >= DUR.send) {
+      bobG = bobGuess(trio(), lamps, key);
+      eveG = eveGuess(trio(), lamps, lastC, lastM, sameKey);
+      if (you) {
+        phase = "compose"; phaseT = 0; updateGuess();
+        setStatus(run().key_hold > 1 && sameKey
+          ? "Your turn, Eve: the key hasn't changed, and you know last round's message and lamps. Set four bits, then Guess"
+          : "Your turn, Eve: what's the message? Set four bits, then Guess");
+      } else {
+        phase = "think"; phaseT = 0;
+        setStatus("Bob (with the key) and Eve (without) read the lamps…");
+      }
+    }
+  } else if (phase === "think") {
+    if (phaseT >= DUR.think) reveal();
+  } else if (phase === "guess") {
+    if (phaseT >= DUR.guess) judge();
+  } else if (phase === "result") {
+    if (phaseT >= DUR.result) newRound();
+  }
+}
+
+/** Stage one: the guesses go up on the boards, not yet marked */
+function reveal() {
+  guessed = true;
+  phase = "guess"; phaseT = 0;
+  const g = (v) => bitsOf(v).join("");
+  setStatus(you
+    ? `You guess ${g(yourG)}; the trained Eve guesses ${g(eveG)}, and Bob ${g(bobG)}. Let's see…`
+    : `Bob guesses ${g(bobG)}; Eve guesses ${g(eveG)}. Let's see…`);
+  updateGuess();
+}
+
+/** Stage two: the marks, the score, and (if you're Eve) the message and key revealed */
+function judge() {
+  const b = bitsRight(bobG, msg), e = bitsRight(eveG, msg), y = bitsRight(yourG, msg);
+  rounds++; bobSum += b; eveSum += e; if (you) youSum += y;
+  if (b === 4) hops.bob = 1;
+  if (e === 4 && !you) hops.eve = 1;
+  judged = true;
+  phase = "result"; phaseT = 0;
+  score(); updateGuess();
+  const ms = bitsOf(msg).join("");
+  if (you) setStatus(`The message was ${ms}. You got ${y} of 4 bits, the trained Eve ${e}, Bob ${b}`);
+  else setStatus(`The message was ${ms}. Bob got ${b === 4 ? "all 4 bits" : `${b} of 4 bits`}; ${e === 4 ? "Eve read the whole thing!" : `Eve ${e}`}`);
+  renderBook();
+}
+
+/* ---------------- You're Eve ---------------- */
+function updateGuess() {
+  $("guess").hidden = !you;
+  $("room").className = you ? "guessing" : "";
+  const open = phase === "compose";
+  for (let i = 0; i < 4; i++) {
+    const btn = $("bit" + i), on = (yourG >> i) & 1;
+    btn.setAttribute("aria-pressed", String(!!on));
+    btn.querySelector(".sq").classList.toggle("on", !!on);
+    btn.setAttribute("aria-label", `Bit ${i + 1}: ${on ? "on" : "off"}`);
+    btn.disabled = !open;
+  }
+  $("go").disabled = !open;
+  layout();
+}
+function toggleBit(i) {
+  if (!you || phase !== "compose") return;
+  yourG ^= 1 << i;
+  updateGuess();
+}
+function submitGuess() {
+  if (!you || phase !== "compose") return;
+  reveal();
+}
+
+/* ---------------- The code book and the numbers ---------------- */
+function renderBook() {
+  const t = trio(), s = snap(), r = run();
+  $("pages").hidden = you;
+  $("hidden").hidden = !you;
+  if (!you) {
+    const rows = [];
+    for (let m = 0; m < 16; m++) {
+      const c = aliceLamps(t, m, key), now = lamps >= 0 && m === msg;
+      rows.push(`<div class="entry${now ? " now" : ""}" title="message ${bitsOf(m).join("")}: lamps ${bitsOf(c).join("")}">` +
+        `<span class="grp">${bitsOf(m).map((b) => `<span class="sq${b ? " on" : ""}"></span>`).join("")}</span><span class="arrow">→</span>` +
+        `<span class="grp">${bitsOf(c).map((b) => `<span class="lp${b ? " on" : ""}"></span>`).join("")}</span></div>`);
+    }
+    $("pages").innerHTML = rows.join("");
+  }
+  const parts = [];
+  parts.push(`<p>Bob reads <b>${pct1(s.bob_bits)}</b> of bits (${pct(s.bob_exact)} of whole messages).</p>`);
+  if (r.key_hold > 1) {
+    parts.push(`<p>Eve, trained alongside, on the first round of a key: <b>${pct1(s.eve_bits_new)}</b>; once it's reused: <b>${pct1(s.eve_bits_same)}</b>. ` +
+      `Against a one-time pad she'd get 50% and 100%: one round of message and lamps gives its key away.</p>`);
+    if (finished()) parts.push(`<p>A brand-new Eve, trained afterwards against the finished Alice: ${pct1(r.fresh_eve.eve_bits_new)} and ${pct1(r.fresh_eve.eve_bits_same)}.</p>`);
+  } else {
+    parts.push(`<p>Eve, trained alongside: <b>${pct1(s.eve_bits)}</b> (${pct(s.eve_exact)} of messages). A coin flip: 50% (6%).</p>`);
+    if (finished()) parts.push(`<p>A brand-new Eve, trained afterwards: ${pct1(r.fresh_eve.bits)}. The best any Eve could do, knowing Alice's whole code but not the key: ${pct1(r.best_eve_bits)}.</p>`);
+  }
+  parts.push(`<p>${r.run}, step ${fmtStep(s.step)}${finished() ? " (finished)" : ""}.</p>`);
+  $("paper").innerHTML = parts.join("");
+}
+
+/* ---------------- Drawing ---------------- */
+const canvas = $("room"), ctx = canvas.getContext("2d");
+let dpr = 1, VW = 0, VH = 0, k = 1, ox = 0, oy = 0;
+const SW = 1420, SH = 600;              // scene units
+const FY = 560, DZ = 150, WALL = 330;   // front floor line, how far up the back floor sits, back wall height
+const L = -690, R = 690, DIV = 230;     // room edges, the two dividing walls
+const AX = -460, BX = 460;              // Alice's and Bob's rooms (Eve's hallway is at 0)
+const BOARD_TOP = 280, WIRE_Y = 312, WIRE_Z = 0.985;
+const LAMP_X = [-69, -23, 23, 69];
+const sc = (z) => 1 - 0.27 * z;
+/** Scene (x across, y up, z into the room 0..1) to screen pixels */
+function P(x, y, z) {
+  const s = sc(z);
+  return [ox + (SW / 2 + x * s) * k, oy + (FY - z * DZ - y * s) * k];
+}
+let wireCache = null;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  VW = innerWidth; VH = innerHeight;
+  canvas.width = Math.round(VW * dpr); canvas.height = Math.round(VH * dpr);
+  const bar = $("bar").getBoundingClientRect();
+  const g = $("guess");
+  let bottomEdge = bar.top;
+  if (!g.hidden) {
+    g.style.bottom = `${Math.round(VH - bar.top + 8)}px`;
+    bottomEdge = g.getBoundingClientRect().top;
+  }
+  const book = $("book");
+  if (VW <= 720) {
+    book.style.bottom = `${Math.round(VH - bottomEdge + 8)}px`;
+    if (showBook) bottomEdge = book.getBoundingClientRect().top;
+  } else book.style.bottom = "";
+  const hint = $("hint");
+  hint.style.bottom = `${Math.round(VH - bottomEdge + 8)}px`;
+  const top = VW <= 720 ? $("score").getBoundingClientRect().bottom + 6 : 58;
+  const bottom = VH - bottomEdge + 10 + (hint.style.opacity === "0" ? 0 : 34);
+  const side = VW > 720 && showBook ? 248 : 10;
+  const availW = VW - side - 10, availH = VH - top - bottom;
+  const viewH = SH - 140; // the scene's top 140 units are sky above the lamps
+  k = Math.max(0.15, Math.min(availW / SW, availH / viewH));
+  ox = 10 + (availW - SW * k) / 2; oy = top + (availH - viewH * k) / 2 - 140 * k;
+  wireCache = null;
+}
+addEventListener("resize", layout);
+
+function poly(pts, fill, stroke = "#2a2825", lw = 1.2) {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw * k; ctx.lineJoin = "round"; ctx.stroke(); }
+}
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+/** A board on the back wall: centre x, bottom and top (scene y) and width */
+function board(cx, y0, y1, w) {
+  const a = P(cx - w / 2, y1, 1), b = P(cx + w / 2, y0, 1);
+  rrect(a[0], a[1], b[0] - a[0], b[1] - a[1], 7 * k);
+  ctx.fillStyle = "#262931"; ctx.fill(); ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.4 * k; ctx.stroke();
+}
+/** A row of 4 tiles on the back wall. bits: a 4-bit number, or -1 for blank. kind picks the colours */
+const TILE = {
+  bit: { on: "#f5f3ec", off: "#4a4e5a", blank: "#3a3d46" },
+  key: { on: "#ffc83f", off: "#5f4b1c", blank: "#3a3d46" },
+};
+function tiles(cx, y, size, bits, kind, opts = {}) {
+  const s = size * sc(1) * k, gap = (size + 14) * sc(1) * k;
+  const [px, py] = P(cx, y, 1);
+  for (let i = 0; i < 4; i++) {
+    const x = px + (i - 1.5) * gap - s / 2, top = py - s / 2;
+    const v = bits < 0 ? -1 : (bits >> i) & 1;
+    rrect(x, top, s, s, 3 * k);
+    ctx.fillStyle = v < 0 ? TILE[kind].blank : v ? TILE[kind].on : TILE[kind].off;
+    ctx.fill();
+    ctx.strokeStyle = "#121318"; ctx.lineWidth = 1.2 * k; ctx.stroke();
+    if (v === 1 && kind === "bit") { // a little glow on a lit tile
+      ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.fillRect(x + s * 0.18, top + s * 0.16, s * 0.3, s * 0.12);
+    }
+    if (opts.mystery) {
+      ctx.fillStyle = "#c9c6bd"; ctx.font = `bold ${Math.round(s * 0.62)}px Helvetica, Arial, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", x + s / 2, top + s / 2 + 1 * k);
+    }
+    if (opts.dashed) {
+      ctx.setLineDash([3 * k, 3 * k]); rrect(x - 3 * k, top - 3 * k, s + 6 * k, s + 6 * k, 4 * k);
+      ctx.strokeStyle = "#f5f3ec"; ctx.lineWidth = 1 * k; ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+}
+/** The green / red marks over a guess: right / wrong, bit by bit (guess < 0: not yet) */
+function pips(cx, y, size, guess) {
+  const w = size * sc(1) * k, h = 6 * sc(1) * k, gap = (size + 14) * sc(1) * k;
+  const [px, py] = P(cx, y, 1);
+  for (let i = 0; i < 4; i++) {
+    const x = px + (i - 1.5) * gap - w / 2;
+    rrect(x, py - h / 2, w, h, 2 * k);
+    ctx.fillStyle = guess < 0 ? "#55575f" : ((guess ^ msg) >> i) & 1 ? "#ef6f68" : "#6fd283";
+    ctx.fill(); ctx.strokeStyle = "#121318"; ctx.lineWidth = 1 * k; ctx.stroke();
+  }
+}
+function label(text, x, y, size = 10, col = "rgba(245,243,236,.6)") {
+  if (k < 0.5) return; // too small to read: the tiles speak for themselves
+  const [px, py] = P(x, y, 1);
+  ctx.fillStyle = col; ctx.font = `bold ${Math.max(7, Math.round(size * k))}px Helvetica, Arial, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillText(text, px, py);
+}
+
+/** The chunky twisted pair: out of the top of Alice's board, along the top of the back wall, down into Bob's.
+    Two strands winding round each other, drawn back half first so they cross over and under. Cached per size. */
+function drawWire() {
+  if (!wireCache) {
+    const c = document.createElement("canvas");
+    c.width = canvas.width; c.height = canvas.height;
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let pts = [[AX, BOARD_TOP - 4], [AX, WIRE_Y], [BX, WIRE_Y], [BX, BOARD_TOP - 4]].map(([x, y]) => P(x, y, WIRE_Z));
+    for (let pass = 0; pass < 3; pass++) { // round the corners
+      const nx = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [a, b] = [pts[i], pts[i + 1]];
+        nx.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      nx.push(pts[pts.length - 1]); pts = nx;
+    }
+    const step = 2.2 * k, path = [pts[0]];
+    let carry = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [a, b] = [pts[i], pts[i + 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      let d = step - carry;
+      for (; d <= len; d += step) path.push([a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len]);
+      carry = len - (d - step);
+    }
+    const R2 = 6.2 * k, W = 11.5 * k, pitch = 46 * k;
+    const segs = [];
+    for (let i = 1; i < path.length; i++) {
+      const [a, b] = [path[i - 1], path[i]];
+      const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty) || 1, nx = -ty / tl, ny = tx / tl;
+      const ph0 = ((i - 1) * step / pitch) * Math.PI * 2, ph1 = (i * step / pitch) * Math.PI * 2;
+      for (const strand of [0, 1]) {
+        const o = strand * Math.PI, s0 = Math.sin(ph0 + o) * R2, s1 = Math.sin(ph1 + o) * R2;
+        segs.push({ x0: a[0] + nx * s0, y0: a[1] + ny * s0, x1: b[0] + nx * s1, y1: b[1] + ny * s1,
+          depth: Math.cos((ph0 + ph1) / 2 + o), strand });
+      }
+    }
+    const COL = [["#d9733a", "#f3a56d"], ["#3452bf", "#7f9cf0"]];
+    g.lineCap = "round";
+    for (const front of [false, true])
+      for (const layer of [0, 1, 2]) // ink outline, colour, shine
+        for (const sg of segs) {
+          if ((sg.depth > 0) !== front) continue;
+          const dim = front ? 0 : -0.25;
+          g.strokeStyle = layer === 0 ? "#2a2825" : layer === 1 ? shade(COL[sg.strand][0], dim) : shade(COL[sg.strand][1], dim);
+          g.lineWidth = layer === 0 ? W + 2.6 * k : layer === 1 ? W : W * 0.3;
+          g.beginPath();
+          const off = layer === 2 ? -W * 0.22 : 0;
+          g.moveTo(sg.x0, sg.y0 + off); g.lineTo(sg.x1, sg.y1 + off); g.stroke();
+        }
+    wireCache = c;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(wireCache, 0, 0); ctx.restore();
+}
+
+function box(x, z, w, h, d, col, y = 0) {
+  const a = P(x - w / 2, y, z), b = P(x + w / 2, y, z), c = P(x + w / 2, y + h, z), e = P(x - w / 2, y + h, z);
+  const c2 = P(x + w / 2, y + h, z + d), e2 = P(x - w / 2, y + h, z + d);
+  if (x - w / 2 > 0) poly([a, e, e2, P(x - w / 2, y, z + d)], shade(col, -0.25));
+  if (x + w / 2 < 0) poly([b, c, c2, P(x + w / 2, y, z + d)], shade(col, -0.25));
+  poly([e, c, c2, e2], shade(col, 0.18));
+  poly([a, b, c, e], col);
+}
+
+function bot(x, z, col, eye, hop, look = 0, gray = false) {
+  const y = hop || 0, w = 64;
+  const [sx, sy] = P(x, 0, z + 0.06);
+  ctx.beginPath(); ctx.ellipse(sx, sy, 40 * sc(z) * k * (1 - y / 200), 9 * sc(z) * k, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fill();
+  const body = gray ? "#d9d2c8" : col;
+  const a = P(x - w / 2, y, z), b = P(x + w / 2, y, z), c = P(x + w / 2, y + w, z), e = P(x - w / 2, y + w, z);
+  const c2 = P(x + w / 2, y + w, z + 0.12), e2 = P(x - w / 2, y + w, z + 0.12);
+  if (x - w / 2 > 0) poly([a, e, e2, P(x - w / 2, y, z + 0.12)], shade(body, -0.25));
+  if (x + w / 2 < 0) poly([b, c, c2, P(x + w / 2, y, z + 0.12)], shade(body, -0.25));
+  poly([e, c, c2, e2], shade(body, 0.22));
+  poly([a, b, c, e], body);
+  for (const side of [-1, 1]) {
+    const [ex, ey] = P(x + side * 12 + look * 7, y + 40, z);
+    ctx.fillStyle = gray ? "#16161a" : eye;
+    ctx.fillRect(ex - 4 * sc(z) * k, ey - 7 * sc(z) * k, 8 * sc(z) * k, 13 * sc(z) * k);
+  }
+}
+
+function bubble(x, y, z, text) {
+  const [cx, cy] = P(x, y, z), r = 20 * k;
+  ctx.save();
+  ctx.fillStyle = "rgba(253,252,249,.96)"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  for (const [dx, dy, rr] of [[-r * 0.6, r * 1.05, 4], [-r * 0.85, r * 1.5, 2.5]]) {
+    ctx.beginPath(); ctx.arc(cx + dx, cy + dy, rr * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = "#2a2825"; ctx.font = `bold ${Math.round(18 * k)}px Helvetica, Arial, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, cx, cy + 1 * k);
+  ctx.restore();
+}
+
+let time = 0;
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, VW, VH);
+  const hideMsg = you && !judged;
+
+  // walls and floors: Alice's room warm, the hallway grey, Bob's room cool
+  const rooms = [[L, -DIV, "#efe5d3", "#d9cbb0"], [-DIV, DIV, "#dcdbe2", "#a3a3ad"], [DIV, R, "#dde6ee", "#c3d0dc"]];
+  for (const [x0, x1, wall] of rooms) poly([P(x0, 0, 1), P(x1, 0, 1), P(x1, WALL, 1), P(x0, WALL, 1)], wall);
+  poly([P(L, 0, 0), P(L, 0, 1), P(L, WALL, 1), P(L, WALL, 0)], shade("#efe5d3", -0.1));
+  poly([P(R, 0, 0), P(R, 0, 1), P(R, WALL, 1), P(R, WALL, 0)], shade("#dde6ee", -0.1));
+  for (const [x0, x1, , floor] of rooms) poly([P(x0, 0, 0), P(x1, 0, 0), P(x1, 0, 1), P(x0, 0, 1)], floor);
+  ctx.strokeStyle = "rgba(42,40,37,.12)"; ctx.lineWidth = 1 * k;
+  for (const [x0, x1] of rooms)
+    for (let i = 1; i < 5; i++) {
+      const x = x0 + (x1 - x0) * i / 5, a = P(x, 0, 0), b = P(x, 0, 1);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+
+  // the boards on the back wall
+  board(AX, 92, BOARD_TOP, 250);
+  label("MESSAGE", AX, 248);
+  tiles(AX, 212, 36, hideMsg ? -1 : msg, "bit", { mystery: hideMsg });
+  label("KEY", AX, 168);
+  tiles(AX, 132, 28, hideMsg ? -1 : key, "key", { mystery: hideMsg }); // the real Eve never sees the key either
+
+  board(BX, 92, BOARD_TOP, 250);
+  label("BOB'S GUESS", BX, 248);
+  pips(BX, 240 - 14, 36, judged ? bobG : -1);
+  tiles(BX, 200, 36, guessed ? bobG : -1, "bit");
+  label("KEY", BX, 168);
+  tiles(BX, 132, 28, hideMsg ? -1 : key, "key", { mystery: hideMsg });
+
+  board(0, 140, 262, 236);
+  label(you ? "YOUR GUESS" : "EVE'S GUESS", 0, 238);
+  const eveShown = you ? (phase === "compose" || guessed ? yourG : -1) : guessed ? eveG : -1;
+  pips(0, 222, 34, judged ? (you ? yourG : eveG) : -1);
+  tiles(0, 186, 34, eveShown, "bit", { dashed: you && phase === "compose" });
+  if (run().key_hold > 1) {      // Eve's notebook: what she knows of last round
+    const [nx, ny] = P(0, 106, 1), nw = 214 * sc(1) * k, nh = 46 * sc(1) * k;
+    rrect(nx - nw / 2, ny - nh / 2, nw, nh, 4 * k);
+    ctx.fillStyle = "#fbf6e2"; ctx.fill(); ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1 * k; ctx.stroke();
+    ctx.fillStyle = "#4d4a45"; ctx.font = `bold ${Math.max(7, Math.round(9 * k))}px Helvetica, Arial, sans-serif`;
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(hasPrev ? (sameKey ? "LAST ROUND · SAME KEY" : "LAST ROUND · OLD KEY") : "NOTHING YET", nx - nw / 2 + 8 * k, ny - nh * 0.22);
+    if (hasPrev) {
+      const s = 10 * k, y = ny + nh * 0.2;
+      for (let i = 0; i < 4; i++) {
+        const x = nx - nw / 2 + 10 * k + i * (s + 3 * k);
+        rrect(x, y - s / 2, s, s, 2 * k); ctx.fillStyle = (lastM >> i) & 1 ? "#f5f3ec" : "#4a4e5a"; ctx.fill(); ctx.stroke();
+      }
+      ctx.fillStyle = "#4d4a45"; ctx.fillText("→", nx - nw / 2 + 10 * k + 4 * (s + 3 * k) + 3 * k, y);
+      for (let i = 0; i < 4; i++) {
+        const x = nx - nw / 2 + 10 * k + 4 * (s + 3 * k) + 18 * k + i * (s + 3 * k) + s / 2;
+        ctx.beginPath(); ctx.arc(x, y, s / 2, 0, Math.PI * 2); ctx.fillStyle = (lastC >> i) & 1 ? "#ffd75e" : "#c9ccd3"; ctx.fill(); ctx.stroke();
+      }
+    }
+  }
+
+  // Eve's cubicle: solid walls between the rooms, nearly up to the line, so she can't see either board.
+  // Only the faces toward the hallway show from here; the line runs over the top of them.
+  const T = 14, WH = 296;
+  for (const x of [-DIV, DIV]) {
+    const inner = x < 0 ? x + T : x - T, face = x < 0 ? "#bdbcc6" : "#d3d2da"; // the sun comes from the left
+    poly([P(inner, 0, 0.04), P(inner, 0, 1), P(inner, WH, 1), P(inner, WH, 0.04)], face, "#2a2825", 1);
+    poly([P(x - T, WH, 0.04), P(x + T, WH, 0.04), P(x + T, WH, 1), P(x - T, WH, 1)], "#cfd2d9", "#2a2825", 1);
+    poly([P(x - T, 0, 0.04), P(x + T, 0, 0.04), P(x + T, WH, 0.04), P(x - T, WH, 0.04)], "#9aa0ae");
+  }
+
+  // the line: plugs on the boards, the twisted pair, the lamps clipped onto it
+  for (const x of [AX, BX]) {
+    const [px, py] = P(x, BOARD_TOP + 10, 1), w = 40 * k, h = 18 * k;
+    rrect(px - w / 2, py - h / 2, w, h, 3 * k); ctx.fillStyle = "#9b8f78"; ctx.fill(); ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k; ctx.stroke();
+  }
+  drawWire();
+
+  // the lamps
+  const lit = lamps >= 0 ? lamps : 0;
+  for (let i = 0; i < 4; i++) {
+    const on = lamps >= 0 && (lit >> i) & 1;
+    const [gx, gy] = P(LAMP_X[i], WIRE_Y + 40, WIRE_Z), gr = 15 * k;
+    if (on) {
+      const lg = ctx.createRadialGradient(gx, gy, gr * 0.5, gx, gy, 120 * k);
+      lg.addColorStop(0, "rgba(255,226,120,.5)"); lg.addColorStop(1, "rgba(255,226,120,0)");
+      ctx.fillStyle = lg; ctx.fillRect(gx - 120 * k, gy - 120 * k, 240 * k, 240 * k);
+    }
+    const [sx0, sy0] = P(LAMP_X[i], WIRE_Y + 13, WIRE_Z);
+    ctx.fillStyle = "#9b8f78"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.2 * k;
+    rrect(sx0 - 8 * k, sy0 - 12 * k, 16 * k, 12 * k, 2 * k); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+    if (on) {
+      const bg = ctx.createRadialGradient(gx - 4 * k, gy - 5 * k, 2 * k, gx, gy, gr);
+      bg.addColorStop(0, "#fffbe8"); bg.addColorStop(1, "#ffd75e"); ctx.fillStyle = bg;
+    } else ctx.fillStyle = "rgba(205,212,222,.92)";
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(gx - 4 * k, gy + 4 * k); ctx.lineTo(gx - 1.5 * k, gy - 3 * k); ctx.lineTo(gx + 1.5 * k, gy + 2 * k); ctx.lineTo(gx + 4 * k, gy - 4 * k);
+    ctx.strokeStyle = on ? "#c07a10" : "rgba(42,40,37,.45)"; ctx.lineWidth = 1 * k; ctx.stroke();
+  }
+
+  // the three of them
+  const bob = (h) => (reduceMotion ? 0 : 34 * Math.sin(Math.min(1, h) * Math.PI));
+  const lookUp = phase === "send" || phase === "think" || phase === "compose";
+  bot(AX, 0.28, "#f29fc4", "#16161a", bob(1 - hops.alice), phase === "show" ? 0 : 0.6);
+  bot(BX, 0.28, "#8cbef7", "#16161a", bob(1 - hops.bob), lookUp ? -0.8 : 0);
+  bot(0, 0.3, "#6b4a8c", "#ff4a3a", you ? 0 : bob(1 - hops.eve), 0, you);
+  if (you) {
+    const [yx, yy] = P(0, 92, 0.3);
+    ctx.fillStyle = "#2a2825"; ctx.font = `${Math.round(13 * k)}px Helvetica, Arial, sans-serif`; ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic"; ctx.fillText("(you)", yx, yy);
+  }
+  if (phase === "think") { bubble(BX + 50, 118, 0.28, "?"); bubble(50, 118, 0.3, "?"); }
+  if (phase === "guess") { bubble(BX + 50, 118, 0.28, "!"); bubble(50, 118, 0.3, "!"); }
+  if (phase === "compose") bubble(BX + 50, 118, 0.28, "…");
+  if (phase === "result") {
+    bubble(BX + 50, 118, 0.28, `${bitsRight(bobG, msg)}/4`);
+    bubble(50, 118, 0.3, `${bitsRight(you ? yourG : eveG, msg)}/4`);
+  }
+}
+
+/* ---------------- Controls ---------------- */
+function resetScore() { rounds = 0; bobSum = 0; eveSum = 0; youSum = 0; score(); }
+function restart() { keyAge = 1e9; hasPrev = false; judged = false; resetScore(); newRound(); }
+$("keybtn").addEventListener("click", (e) => {
+  runKey = runKey === "fresh" ? "held" : "fresh";
+  e.currentTarget.textContent = runKey === "fresh" ? "Key: new every round" : `Key: kept ${DATA.held.key_hold} rounds`;
+  restart();
+  const s = snap();
+  setStatus(runKey === "fresh"
+    ? `A new key every round: Eve, trained alongside them, reads ${pct1(s.eve_bits)} of bits`
+    : `Each key kept for ${run().key_hold} rounds, and Eve remembers last round: she reads ${pct1(s.eve_bits_same)} of bits once a key is reused`);
+});
+$("brain").addEventListener("click", () => {
+  stageIdx = (stageIdx + 1) % run().snapshots.length;
+  const s = snap();
+  $("brain").textContent = finished() ? "Brain: finished" : `Brain: step ${fmtStep(s.step)}`;
+  restart();
+  setStatus(`${finished() ? "The finished brains" : `The brains at step ${fmtStep(s.step)} of 40,000`}: Bob reads ${pct1(s.bob_bits)} of bits, Eve ${pct1(s.eve_bits)}`);
+});
+$("you").addEventListener("click", (e) => {
+  you = !you;
+  e.currentTarget.setAttribute("aria-pressed", String(you));
+  $("hint").style.opacity = "0";
+  yourG = 0;
+  updateGuess(); restart();
+});
+$("speed").addEventListener("click", (e) => {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`;
+});
+$("bookbtn").addEventListener("click", (e) => {
+  showBook = !showBook;
+  e.currentTarget.setAttribute("aria-pressed", String(showBook));
+  $("book").hidden = !showBook;
+  layout();
+});
+for (let i = 0; i < 4; i++) $("bit" + i).addEventListener("click", () => toggleBit(i));
+$("go").addEventListener("click", submitGuess);
+canvas.addEventListener("click", (e) => { // click Eve's tiles to set your guess
+  if (!you || phase !== "compose") return;
+  const [px, py] = P(0, 186, 1), gap = 48 * sc(1) * k;
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(e.clientX - (px + (i - 1.5) * gap)) < 22 * k && Math.abs(e.clientY - py) < 22 * k) { toggleBit(i); return; }
+  }
+});
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+    return;
+  }
+  if (!you) return;
+  if (e.key >= "1" && e.key <= "4") toggleBit(+e.key - 1);
+  else if (e.code === "Space" || e.code === "Enter") {
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+    e.preventDefault(); submitGuess();
+  }
+});
+
+/* ---------------- Go ---------------- */
+let last = performance.now();
+function frameLoop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  time += dt;
+  const sdt = dt * SPEEDS[speedIdx];
+  step(sdt);
+  for (const h of Object.keys(hops)) hops[h] = Math.max(0, hops[h] - sdt * 1.6);
+  draw();
+  requestAnimationFrame(frameLoop);
+}
+if (innerWidth <= 720) { showBook = false; $("book").hidden = true; $("bookbtn").setAttribute("aria-pressed", "false"); }
+score();
+newRound();
+layout();
+requestAnimationFrame(frameLoop);
+setTimeout(() => { $("hint").style.opacity = "0"; layout(); }, 14000);
+</script>
+</body>
+</html>

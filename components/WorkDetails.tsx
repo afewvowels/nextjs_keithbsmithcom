@@ -1,5 +1,6 @@
 import { ART } from "@/lib/art";
-import type { Work } from "@/lib/museum";
+import { sourceLinks, type Work } from "@/lib/museum";
+import PlayButton from "./PlayButton";
 
 /** One line-art plate as an inline SVG */
 export function Plate({ art, className }: { art: string; className?: string }) {
@@ -21,10 +22,10 @@ export function Picture({ work }: { work: Work }) {
 
 /**
  * The body of a work's label: paragraphs, a Play button for playable works, notes,
- * links, and for catalogue works the list. With `onPlay` (the room) Play opens the
- * screening room; without it (the phone view) Play is a plain link to the game.
+ * links, links to its code on GitHub, and for catalogue works the list. Play opens the screening room
+ * (components/Theatre.tsx) in the room and on phones alike.
  */
-export default function WorkDetails({ work, onPlay }: { work: Work; onPlay?: (work: Work) => void }) {
+export default function WorkDetails({ work }: { work: Work }) {
   const c = work.catalogueList;
   return (
     <>
@@ -33,15 +34,7 @@ export default function WorkDetails({ work, onPlay }: { work: Work; onPlay?: (wo
       ))}
       {work.play && (
         <div className="play">
-          {onPlay ? (
-            <button type="button" className="play-btn" onClick={() => onPlay(work)}>
-              ▶ Play
-            </button>
-          ) : (
-            <a className="play-btn" href={work.play.src}>
-              ▶ Play
-            </a>
-          )}
+          <PlayButton play={work.play} />
           {work.play.needs && <p className="small">{work.play.needs}</p>}
         </div>
       )}
@@ -53,6 +46,20 @@ export default function WorkDetails({ work, onPlay }: { work: Work; onPlay?: (wo
           </a>
         </p>
       ))}
+      {sourceLinks(work).length > 0 && (
+        <p className="source">
+          {/* one link reads "Code on GitHub"; a trained agent's two are labelled after it */}
+          {sourceLinks(work).length > 1 && <span>Code on GitHub: </span>}
+          {sourceLinks(work).map((l, i) => (
+            <span key={l.href}>
+              {i > 0 && " · "}
+              <a href={l.href} rel="noopener">
+                {l.label} ↗
+              </a>
+            </span>
+          ))}
+        </p>
+      )}
       {c && (
         <>
           <h3>Featured</h3>

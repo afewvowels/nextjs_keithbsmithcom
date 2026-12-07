@@ -99,13 +99,15 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     return box(t, h, d, it ? "pk" : "pk blank", { attr: "data-rack", front: "spine", frontInner: spine, sideInner: side });
   }
 
-  /* The room always carries a 3D camera transform, and arrives with a short step forward (first
-     build) or a hair's nudge (rebuilds). Built with no transform and nothing moving, browsers on
-     the Mac could paint the first frame flat (just the back wall, the side walls edge-on) until
-     the mouse moved the vanishing point. The move makes them composite the room in 3D. */
+  /* The room always carries a 3D camera transform, and arrives with a short move: on the first
+     build the camera starts a step inside the room and eases back to the framed view (starting
+     outside it would show the walls' outer edges); on rebuilds, a hair's nudge. Built with no
+     transform and nothing moving, browsers on the Mac could paint the first frame flat (just the
+     back wall, the side walls edge-on) until the mouse moved the vanishing point. The move makes
+     them composite the room in 3D. */
   let first = true;
   function settle(stepIn: boolean) {
-    const from = stepIn && !reduceMotion ? -W * 0.06 : -0.5;
+    const from = stepIn && !reduceMotion ? W * 0.06 : 0.5;
     room.style.transition = "none";
     room.style.transform = `translateZ(${px(from)})`;
     void room.offsetWidth;
@@ -120,7 +122,7 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     H = window.innerHeight;
     const D = W * 0.95, P = W * 0.72;
     scene.style.perspective = px(P);
-    const s = H * 0.32, baseH = H * 0.03, base = `<div class="base" style="height:${px(baseH)}"></div>`;
+    const s = H * 0.32, baseH = H * 0.03, base = ""; /* no line along the foot of the walls (it crossed the doorway) */
 
     /* A lower ceiling than the gallery's: the wall above the door splits evenly into door,
        title, ceiling. Hr = wall height. The ceiling carries on forward (E) over the visitor's
@@ -155,6 +157,8 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
         <small style="font-size:${px(smallF)};line-height:1.4">GALLERY ${esc(g.number)} · ARCHIVE</small>${esc(g.name)}</button>`;
     if (hasDoor) {
       door += `<button type="button" class="door" data-door aria-label="Doorway back into Gallery ${esc(g.number)}, ${esc(g.name)}" style="left:${px(W / 2 - dw / 2)};top:${px(Hr - dh)};width:${px(dw)};height:${px(dh)}"></button>`;
+      /* a room plaque beside the doorway, matching the gallery's, pointing back through it */
+      door += `<button type="button" class="door-sign" data-door aria-hidden="true" tabindex="-1" style="left:${px(W / 2 + dw / 2 + fs * 0.1)};top:${px(Hr - dh)};font-size:${px(fs * 0.055)}">← GALLERY</button>`;
     }
 
     /* The racks: a base, a backing board, steel ends, a holder bar now and then */

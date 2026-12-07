@@ -134,14 +134,6 @@ svg text {
   background: #f8f7f3;
 }
 
-.base {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-top: 1px solid var(--ink);
-}
-
 .board {
   position: absolute;
   top: 0;
@@ -157,7 +149,20 @@ svg text {
   background: var(--ink);
 }
 
+/* Track lights: click one and it swings round to aim at the other wall (lib/room.ts) */
 .can3 {
+  cursor: pointer;
+}
+
+.can3 svg {
+  transition: transform 0.6s cubic-bezier(0.5, -0.35, 0.45, 1.35);
+}
+
+.can3.r svg {
+  transform: scaleX(-1);
+}
+
+.museum.focused .can3 {
   pointer-events: none;
 }
 
@@ -266,11 +271,12 @@ svg text {
   transition: opacity 0.4s, border-color 0.2s;
 }
 
-button.tag {
+/* labels that open their work: a plinth's (a button) and a painting's (lib/room.ts) */
+.tag[data-i] {
   cursor: pointer;
 }
 
-button.tag:hover,
+.tag[data-i]:hover,
 button.tag:focus-visible {
   border-color: var(--accent);
   outline: none;
@@ -344,14 +350,34 @@ button.tag:focus-visible {
   border-top: 1px solid var(--ink);
 }
 
-.door span {
+/* The plaque beside a doorway: "← ARCHIVE" in a gallery, "← GALLERY" in an archive. As wide as
+   its words with an even margin each side, a fixed height (in ems, so it scales with the room),
+   its one line centred top to bottom. The doorway
+   itself is the accessible button; the plaque is a second, larger place to click. */
+.door-sign {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 30%;
-  text-align: center;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 4em;
+  margin: 0;
+  /* the right side gives back the letter spacing after the last letter, so the margins match */
+  padding: 0 0.86em 0 1em;
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  font-family: var(--font);
+  font-weight: 700;
   letter-spacing: 0.14em;
+  white-space: nowrap;
+  cursor: pointer;
+  /* a hair off the wall, like the work labels */
+  transform: translateZ(1px);
+  transition: border-color 0.2s;
+}
+
+.door-sign:hover {
+  border-color: var(--accent);
 }
 
 .door:hover,
@@ -391,7 +417,10 @@ button.tag:focus-visible {
   background: #fff;
 }
 
-.ped[data-i]:focus-visible {
+/* keyboard focus on a plinth: the floor plinth itself, or a wall plinth through its label
+   (lib/room.ts adds .kfocus to the plinth's front) */
+.ped[data-i]:focus-visible,
+.ped.front.kfocus {
   outline: 3px solid var(--accent);
 }
 
@@ -571,6 +600,7 @@ button.tag:focus-visible {
 
 .where {
   color: var(--muted);
+  cursor: default;   /* still selectable, just no text cursor over a label */
 }
 
 .where::before {
@@ -585,6 +615,14 @@ button.tag:focus-visible {
 }
 
 .hbtn {
+  /* the label centred by layout rather than by the text's own metrics, and the button never
+     squeezed narrower than its word by a crowded header (Windows Chrome showed "Close" pressed
+     against the right edge of the screening room's button) */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   min-height: 40px;
   padding: 0 14px;
   background: rgba(246, 244, 239, 0.9);
@@ -614,6 +652,7 @@ button.tag:focus-visible {
   color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
+  cursor: default;   /* still selectable, just no text cursor */
   transition: opacity 0.4s;
 }
 
@@ -738,6 +777,12 @@ button.tag:focus-visible {
   border-top: 1px solid var(--rule);
 }
 
+/* links to a work's code on GitHub */
+.source {
+  font-size: 14px;
+  color: var(--muted);
+}
+
 .notes {
   font-size: 14px;
   color: var(--muted);
@@ -824,6 +869,82 @@ button.tag:focus-visible {
   background: var(--ink);
   color: var(--frame);
   border-color: var(--ink);
+}
+
+/* Previous, Next and Step back share one row. They read as words while the panel has room;
+   narrower, Previous and Next become arrows, and narrower still Step back becomes Back. The
+   widths leave ~10% to spare, since fonts measure a little differently from browser to browser.
+   (.long: the archive's "Back to the list" needs more room.) Screen readers always hear the
+   full name, from each button's aria-label. */
+.pnav {
+  container-type: inline-size;
+}
+
+.pnav .sm {
+  display: none;
+}
+
+@container (max-width: 314px) {
+  .pnav .nav .lg {
+    display: none;
+  }
+
+  .pnav .nav .sm {
+    display: inline;
+  }
+}
+
+@container (max-width: 244px) {
+  .pnav .back-btn .lg {
+    display: none;
+  }
+
+  .pnav .back-btn .sm {
+    display: inline;
+  }
+}
+
+/* With words, the row fills the panel: Previous and Next share the space equally, Step back
+   keeps its own width, and the gaps between all three match. (With arrows, they stay compact.) */
+@container (min-width: 315px) {
+  .pnav:not(.long) .nav {
+    flex: 1 1 0;
+  }
+
+  .pnav:not(.long) .back-btn {
+    margin-left: 0;
+  }
+}
+
+@container (min-width: 355px) {
+  .pnav.long .nav {
+    flex: 1 1 0;
+  }
+
+  .pnav.long .back-btn {
+    margin-left: 0;
+  }
+}
+
+/* the archive: "Back to the list" with arrows needs ~240px, with words ~320px */
+@container (max-width: 354px) {
+  .pnav.long .nav .lg {
+    display: none;
+  }
+
+  .pnav.long .nav .sm {
+    display: inline;
+  }
+}
+
+@container (max-width: 264px) {
+  .pnav.long .back-btn .lg {
+    display: none;
+  }
+
+  .pnav.long .back-btn .sm {
+    display: inline;
+  }
 }
 
 /* ---------- map ---------- */
@@ -960,10 +1081,12 @@ button.tag:focus-visible {
   margin: 8px 0 0;
 }
 
+/* The screening room sits over the whole page (outside the room and the flat list),
+   so it survives the window crossing the phone breakpoint */
 .theatre {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 9;
+  z-index: 50;
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1012,13 +1135,63 @@ button.tag:focus-visible {
   background: #314d79;
 }
 
+/* No scrolling the list behind a game */
+html.playing,
+html.playing body {
+  overflow: hidden;
+}
+
+/* Phones: the game fills the screen under a slim bar with its title and Close button */
+@media (max-width: 700px), (pointer: coarse) and (max-width: 900px) {
+  .theatre {
+    padding: 0;
+    place-items: stretch;
+    background: var(--ink);
+  }
+
+  .screen {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    padding: 0;
+    border: 0;
+  }
+
+  .screen header {
+    margin: 0;
+    padding: 8px 10px 8px 16px;
+    gap: 12px;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .screen h2 {
+    margin-right: auto;
+    font-size: 18px;
+  }
+
+  /* the instructions are on the label, and there's no Escape key */
+  .screen header p {
+    display: none;
+  }
+
+  .screen iframe {
+    flex: 1;
+    min-height: 0;
+    aspect-ratio: auto;
+    border: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .room,
   .panel,
   .work,
   .fade,
   .map,
-  .theatre {
+  .theatre,
+  .can3 svg {
     transition-duration: 0.01s !important;
   }
 
@@ -1121,6 +1294,44 @@ html[data-view="list"] .view-room {
   inset: 9%;
   width: 82%;
   height: 82%;
+}
+
+/* A playable work's picture in the flat list plays it (components/PlayFrame.tsx) */
+.playable {
+  display: block;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.flat-work .fr.playable {
+  width: 100%;
+  padding: 0;
+}
+
+.playable::after {
+  content: "▶";
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding-left: 3px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--frame);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.playable:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
 }
 
 .flat-work h2 {

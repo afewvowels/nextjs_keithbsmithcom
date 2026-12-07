@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ViewToggle from "./ViewToggle";
+import PlayFrame from "./PlayFrame";
 import WorkDetails, { Plate } from "./WorkDetails";
 import { GALLERIES, archiveHref, archivedIn, galleryHref, worksIn, type Gallery } from "@/lib/museum";
 
@@ -28,9 +29,16 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
 
       {works.map((w) => (
         <article key={w.id} id={w.id} className="flat-work">
-          <div className="fr">
-            <Plate art={w.art} />
-          </div>
+          {/* a game's picture plays it, like ▶ Play under its label */}
+          {w.play ? (
+            <PlayFrame play={w.play} className="fr">
+              <Plate art={w.art} />
+            </PlayFrame>
+          ) : (
+            <div className="fr">
+              <Plate art={w.art} />
+            </div>
+          )}
           <h2>{w.title}</h2>
           <p className="meta">
             {w.catalogue}

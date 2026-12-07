@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import FloorPlan from "./FloorPlan";
 import ViewToggle from "./ViewToggle";
 import { getView, onViewChange } from "@/lib/view";
+import { getPlay, openPlay } from "@/lib/play";
 import WorkDetails from "./WorkDetails";
 import { createRoom, type RoomHandle } from "@/lib/room";
 import {
@@ -18,7 +19,6 @@ import {
   slotFromHash,
   slotHash,
   workAt,
-  type Work,
 } from "@/lib/museum";
 
 /** Matches the CSS breakpoint where phones get the flat gallery instead of the room */
@@ -42,14 +42,6 @@ export default function Museum({ slug }: { slug: string }) {
   const [focus, setFocus] = useState(-1);
   const [shown, setShown] = useState(-1);
   const [mapOpen, setMapOpen] = useState(false);
-  /** The playable work showing in the screening room, if any */
-  const [playing, setPlaying] = useState<Work | null>(null);
-  const frameRef = useRef<HTMLIFrameElement>(null);
-
-  const closePlay = () => {
-    setPlaying(null);
-    panelRef.current?.querySelector<HTMLElement>(".play-btn")?.focus();
-  };
 
   useEffect(() => {
     const root = rootRef.current, scene = sceneRef.current, room = roomRef.current;
@@ -83,7 +75,7 @@ export default function Museum({ slug }: { slug: string }) {
         },
         onPlay: (i) => {
           const w = workAt(g, i);
-          if (w?.play) setPlaying(w);
+          if (w?.play) openPlay(w.play);
         },
         onSign: () => {
           handle.current?.close();
@@ -136,10 +128,7 @@ export default function Museum({ slug }: { slug: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (playing) {
-        if (e.key === "Escape") closePlay();
-        return;
-      }
+      if (getPlay()) return;   // the screening room has the keys (components/Theatre.tsx)
       if (e.key === "Escape") {
         if (mapOpen) setMapOpen(false);
         else handle.current?.close();
@@ -151,17 +140,7 @@ export default function Museum({ slug }: { slug: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mapOpen, focus, playing]);
-
-  /* A game in the screening room has keyboard focus, so it posts "museum:close" on Escape */
-  useEffect(() => {
-    if (!playing) return;
-    const onMessage = (e: MessageEvent) => {
-      if (e.origin === location.origin && e.data === "museum:close") closePlay();
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [playing]);
+  }, [mapOpen, focus]);
 
   useEffect(() => {
     if (mapOpen) mapRef.current?.querySelector<SVGGElement>(".rm.cur")?.focus();
@@ -224,18 +203,22 @@ export default function Museum({ slug }: { slug: string }) {
             <h2>{work.title}</h2>
             <p className="cat">{work.catalogue}</p>
             <p className="med">{work.medium}</p>
-            <WorkDetails work={work} onPlay={setPlaying} />
+            <WorkDetails work={work} />
           </>
         )}
+        {/* words when the panel has room, arrows and "Back" when it doesn't (CSS container queries) */}
         <div className="pnav">
-          <button type="button" onClick={() => handle.current?.step(-1)}>
-            ← Previous
+          <button type="button" className="nav" aria-label="Previous work" onClick={() => handle.current?.step(-1)}>
+            <span className="lg">Previous</span>
+            <span className="sm">←</span>
           </button>
-          <button type="button" onClick={() => handle.current?.step(1)}>
-            Next →
+          <button type="button" className="nav" aria-label="Next work" onClick={() => handle.current?.step(1)}>
+            <span className="lg">Next</span>
+            <span className="sm">→</span>
           </button>
-          <button type="button" className="back-btn" onClick={() => handle.current?.close()}>
-            Step back
+          <button type="button" className="back-btn" aria-label="Step back" onClick={() => handle.current?.close()}>
+            <span className="lg">Step back</span>
+            <span className="sm">Back</span>
           </button>
         </div>
       </aside>
@@ -261,37 +244,6 @@ export default function Museum({ slug }: { slug: string }) {
           </header>
           <FloorPlan current={{ index: current, archive: false }} onSelect={go} />
         </div>
-      </div>
-
-      <div
-        className={playing ? "theatre on" : "theatre"}
-        role="dialog"
-        aria-modal="true"
-        aria-label={playing?.play ? `Playing ${playing.play.title}` : "Screening room"}
-        aria-hidden={!playing}
-        inert={!playing}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) closePlay();
-        }}
-      >
-        {playing?.play && (
-          <div className="screen">
-            <header>
-              <h2>{playing.play.title}</h2>
-              {playing.play.needs && <p>{playing.play.needs} Esc to leave.</p>}
-              <button type="button" className="hbtn" onClick={closePlay}>
-                Close
-              </button>
-            </header>
-            <iframe
-              ref={frameRef}
-              src={playing.play.src}
-              title={playing.play.title}
-              allow="fullscreen"
-              onLoad={() => frameRef.current?.contentWindow?.focus()}
-            />
-          </div>
-        )}
       </div>
     </div>
   );
