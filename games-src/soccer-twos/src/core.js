@@ -1,11 +1,8 @@
-// Soccer Twos for the web: sim/soccer/soccer_core.js from unity_ml-agents_exhibits (the reference copy of
-// SoccerWorld.cs / SoccerTwosAgent.cs), plus the brain at the bottom. Keep the world in step with it. A rebuild of the ML-Agents "SoccerTwos" example scene (2 v 2, MA-POCA, self-play)
-// as a hand-written 2D world, so the same brain can later run in a small JS page.
-//
-// Units are metres. x runs along the pitch (goal to goal), y across it; in Unity x -> x and y -> z.
-// Heading 0 faces +y, positive turns right (clockwise from above), so forward = (sin h, cos h),
-// right = (cos h, -sin h), and the Unity Y rotation is h in degrees.
-// Team 0 (blue) defends the -x goal and attacks +x; team 1 (purple) the other way round.
+// Soccer Twos for the web: game version 2, python_soccer_league's tests/reference/soccer_core.js (which
+// python_soccer_league's tests check against its engine, soccer/game.py, step for step, at 2v2, 3v3 and
+// 5v5), plus the brain at the bottom. Keep the world in step with it. Version 2 adds the sprint, the aimed
+// heel pass and the team passing rules to SoccerWorld.cs / SoccerTwosAgent.cs (the ML-Agents "SoccerTwos"
+// rebuild it started as); new SoccerWorld(seed, k) plays k a side, 2 to 5, on a pitch scaled to fit.
 
 const P = {
   dt: 0.02,                 // Unity fixed step (50 Hz)
@@ -33,6 +30,12 @@ const P = {
   chipUp: 5.5,              // chip: up, m/s
   chipFwd: 3.0,             // chip: added along agent->ball instead of kickSpeed
   chipMin: 2.5, chipMax: 7.5,   // scripted player only: chips over an opponent this far ahead of the ball
+  // game version 2
+  heelSpeed: 6.0, heelReach: 0.4, heelGhost: 0.3, heelAims: 7,
+  sprintTime: 1.0, sprintCooldown: 4.0, sprintMult: 1.5,
+  trapSpeed: 7.5,           // a teammate traps a ball slower than this; a faster one flies through
+  passMin: 3.0,             // a pass counts if the ball travelled this far from the passer
+  mates: 4,                 // teammate slots in the observation
   maxSteps: 5000,           // physics steps per game (100 s), like SoccerEnvController.MaxEnvironmentSteps
   // Stalling costs both teams this much over a full game (environment parameter stall_penalty). It's
   // not paid in the last stallQuiet steps, so a game that times out ends on a zero reward and
@@ -56,8 +59,9 @@ const TAGS = ['ball', 'ownGoal', 'opponentGoal', 'wall', 'teammate', 'opponent']
 const NT = TAGS.length;
 const RAYS = (2 * P.fwdRays + 1) + (2 * P.backRays + 1);
 const RAY_OBS = RAYS * (NT + 2);   // 14 rays x 8 = 112, laid out like the original's two ray sensors
-// + ball height and vertical speed (2) + the ball compass (7) = 121 per frame; Unity stacks 3 -> 363
-const OBS_SIZE = RAY_OBS + 2 + 7;
+// + ball height and vertical speed (2) + the ball compass (7) = 121 per frame (soccer-06), then version 2's:
+// players per side (1), sprint (2), who has the ball (4), teammates (4 x 4) = 144
+const OBS_SIZE = RAY_OBS + 2 + 7 + 1 + 2 + 4 + 4 * P.mates;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -71,8 +75,8 @@ function mulberry32(seed) {
 }
 
 // Wall segments. goal: -1 none, 0 the goal team 0 defends (-x), 1 the goal team 1 defends (+x).
-function buildWalls() {
-  const L = P.halfL, W = P.halfW, c = P.corner, g = P.goalHalf, D = P.goalDepth;
+function buildWalls(sc = 1) {
+  const L = P.halfL * sc, W = P.halfW * sc, c = P.corner * sc, g = P.goalHalf * sc, D = P.goalDepth;
   const pts = [
     [-L, g], [-L, W - c], [-L + c, W], [L - c, W], [L, W - c], [L, g],
     [L + D, g], [L + D, -g], [L, -g],
@@ -89,67 +93,112 @@ function buildWalls() {
   }
   return segs;
 }
-const WALLS = buildWalls();
+const WALLS = buildWalls();   // 2v2's (each world has its own: world.walls)
 // The goal lines, a wall for the players only: the net is for the ball. A goalie can stand on the line.
-const GOAL_LINES = [-1, 1].map(s => ({ ax: s * P.halfL, ay: -P.goalHalf, bx: s * P.halfL, by: P.goalHalf, goal: -1 }));
+const goalLines = (L, g) => [-1, 1].map(s => ({ ax: s * L, ay: -g, bx: s * L, by: g, goal: -1 }));
+const GOAL_LINES = goalLines(P.halfL, P.goalHalf);
+
+// Bigger teams get a bigger pitch (about the same room per player): lengths scale by sqrt(k / 2).
+const pitchScale = (k) => Math.sqrt(k / 2);
 
 class SoccerWorld {
-  constructor(seed = 1) {
+  constructor(seed = 1, k = 2) {
     this.rand = mulberry32(seed);
-    // agents 0,1 = team 0 (blue), 2,3 = team 1 (purple)
-    this.agents = [0, 1, 2, 3].map(i => ({
-      team: i < 2 ? 0 : 1, x: 0, y: 0, h: 0, vx: 0, vy: 0,
-      act: [0, 0, 0, 0], cool: 0, touched: false, wasTouching: false, newTouch: false, sincePaid: 0,
+    this.k = k;                                  // players a side
+    this.sc = pitchScale(k);
+    this.L = P.halfL * this.sc; this.W = P.halfW * this.sc; this.gh = P.goalHalf * this.sc;
+    this.maxSteps = Math.round(P.maxSteps * this.sc);   // 100 s at 2v2, a bit longer on bigger pitches
+    this.walls = buildWalls(this.sc);
+    this.goalLines = goalLines(this.L, this.gh);
+    // agents 0..k-1 = team 0 (blue), k..2k-1 = team 1 (purple)
+    this.agents = Array.from({ length: 2 * k }, (_, i) => ({
+      team: i < k ? 0 : 1, x: 0, y: 0, h: 0, vx: 0, vy: 0,
+      act: [0, 0, 0, 0, 0], cool: 0, sprint: 0, sprintCd: 0,
+      touched: false, wasTouching: false, newTouch: false, sincePaid: 0,
     }));
     this.ball = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }; // z = height of the bottom of the ball
     this.steps = 0;
     this.lastTouch = -1;
+    this.ghost = -1; this.ghostT = 0;       // the heel passer the ball ignores, and for how long
+    this.passFrom = { x: 0, y: 0 };         // where the last toucher last had the ball
+    this.passes = [0, 0];                   // completed passes per team (running totals)
     this.lastPaid = -1;
     this.idleSteps = 0;
     this.reset();
   }
 
-  // Kick-off: ball near the centre spot, each side near its own half's two spots, facing upfield.
+  // Kick-off: ball near the centre spot, each team spread across its own half, facing upfield (for 2v2,
+  // two players either side of the centre line, as in soccer-06).
   reset() {
-    const r = this.rand;
+    const r = this.rand, k = this.k, sc = this.sc;
     this.ball.x = (r() - 0.5) * 4; this.ball.y = (r() - 0.5) * 4;
     this.ball.vx = this.ball.vy = 0;
     this.ball.z = this.ball.vz = 0;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2 * k; i++) {
       const a = this.agents[i];
-      const side = a.team === 0 ? -1 : 1;
-      const slot = (i % 2) ? 1 : -1;
-      a.x = side * (7 + (r() - 0.5) * 3);
-      a.y = slot * (3.5 + (r() - 0.5) * 3);
+      const side = a.team === 0 ? -1 : 1, j = i % k;
+      a.x = side * (7 * sc + (r() - 0.5) * 3 * sc);
+      a.y = k === 2 ? (j === 1 ? 1 : -1) * (3.5 + (r() - 0.5) * 3)
+                    : (j - (k - 1) / 2) * (1.4 * this.W / (k - 1)) + (r() - 0.5) * 2;
       a.h = (a.team === 0 ? Math.PI / 2 : -Math.PI / 2) + (r() - 0.5) * 1.0;
-      a.vx = a.vy = 0; a.act = [0, 0, 0, 0]; a.cool = 0;
+      a.vx = a.vy = 0; a.act = [0, 0, 0, 0, 0]; a.cool = 0; a.sprint = 0; a.sprintCd = 0;
       a.touched = a.wasTouching = a.newTouch = false; a.sincePaid = 99;
     }
     this.steps = 0;
     this.lastTouch = -1;
+    this.ghost = -1; this.ghostT = 0;
+    this.passFrom = { x: this.ball.x, y: this.ball.y };
     this.lastPaid = -1;
     this.idleSteps = 0;
   }
 
-  // fwd: none/forward/back, lat: none/right/left, turn: none/left/right, kick: ground/chip
-  setAction(i, fwd, lat, turn, kick = 0) { this.agents[i].act = [fwd, lat, turn, kick]; }
+  // fwd: none/forward/back, lat: none/right/left, turn: none/left/right,
+  // kick: ground/chip/heel 0..6 (2..8: left .. back .. right), sprint: no/go
+  setAction(i, fwd, lat, turn, kick = 0, sprint = 0) { this.agents[i].act = [fwd, lat, turn, kick, sprint]; }
+
+  // Player i has the ball now: a completed pass if a teammate had it last, far enough away.
+  touch(i) {
+    const a = this.agents[i], q = this.lastTouch, b = this.ball;
+    a.touched = true;
+    if (q >= 0 && q !== i && this.agents[q].team === a.team &&
+        (b.x - this.passFrom.x) ** 2 + (b.y - this.passFrom.y) ** 2 >= P.passMin * P.passMin) this.passes[a.team]++;
+    this.lastTouch = i;
+    this.passFrom = { x: b.x, y: b.y };
+  }
+
+  // 0: the ball hits player i; 1: it flies through (the passer just after a heel pass, or a teammate of
+  // whoever touched it last when it's fast); 2: a teammate traps it.
+  seeThrough(i) {
+    const b = this.ball, q = this.lastTouch;
+    if (this.ghost === i && this.ghostT > 0) return 1;
+    if (q >= 0 && q !== i && this.agents[q].team === this.agents[i].team)
+      return b.vx * b.vx + b.vy * b.vy >= P.trapSpeed * P.trapSpeed ? 1 : 2;
+    return 0;
+  }
 
   // One physics step. Returns -1 while play goes on, or the team (0/1) that just scored.
   step() {
-    const dt = P.dt, k = 1 - Math.exp(-P.accel * dt);
+    const dt = P.dt, k = 1 - Math.exp(-P.accel * dt), n = this.agents.length;
     for (const a of this.agents) {
       const [f, l, t] = a.act;
+      if (a.act[4] === 1 && a.sprint <= 0 && a.sprintCd <= 0) a.sprint = P.sprintTime;
+      const mult = a.sprint > 0 ? P.sprintMult : 1;
       a.h += (t === 1 ? -1 : t === 2 ? 1 : 0) * P.turnRate * dt;
       a.h = Math.atan2(Math.sin(a.h), Math.cos(a.h));
-      const fs = f === 1 ? P.speed : f === 2 ? -P.backSpeed : 0;
-      const ls = l === 1 ? P.latSpeed : l === 2 ? -P.latSpeed : 0;
+      const fs = (f === 1 ? P.speed : f === 2 ? -P.backSpeed : 0) * mult;
+      const ls = (l === 1 ? P.latSpeed : l === 2 ? -P.latSpeed : 0) * mult;
       const sh = Math.sin(a.h), ch = Math.cos(a.h);
       const dvx = sh * fs + ch * ls, dvy = ch * fs - sh * ls;
       a.vx += (dvx - a.vx) * k; a.vy += (dvy - a.vy) * k;
       a.x += a.vx * dt; a.y += a.vy * dt;
       a.cool = Math.max(0, a.cool - dt);
+      if (a.sprint > 0) {
+        a.sprint -= dt;
+        if (a.sprint <= 1e-9) { a.sprint = 0; a.sprintCd = P.sprintCooldown; }
+      } else a.sprintCd = Math.max(0, a.sprintCd - dt);
       a.touched = false;
     }
+    this.ghostT = Math.max(0, this.ghostT - dt);
     const b = this.ball;
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.z > 0 || b.vz > 0) {
@@ -163,10 +212,26 @@ class SoccerWorld {
     const bd = Math.exp(-(b.z > 0 ? P.airDrag : P.ballDrag) * dt);
     b.vx *= bd; b.vy *= bd;
     const low = () => b.z < P.headH;
+    const RB = P.agentR + P.ballR;
+    // the heel pass: the first player (in order) asking for one with the ball in reach
+    if (low()) for (let i = 0; i < n; i++) {
+      const a = this.agents[i], a3 = a.act[3];
+      if (a3 < 2 || a.cool > 0) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      if (dx * dx + dy * dy >= (RB + P.heelReach) * (RB + P.heelReach)) continue;
+      const ang = a.h + Math.PI + (Math.PI / 2 - (a3 - 2) * (Math.PI / 6));
+      const ux = Math.sin(ang), uy = Math.cos(ang), r = reach(a.x, a.y, ux, uy, RB + 0.02, this.walls);
+      b.x = a.x + ux * r; b.y = a.y + uy * r;
+      b.vx = ux * P.heelSpeed; b.vy = uy * P.heelSpeed;
+      a.cool = P.kickCooldown;
+      this.ghost = i; this.ghostT = P.heelGhost;
+      this.touch(i);
+      break;
+    }
 
     for (let pass = 0; pass < 3; pass++) {
       // agent vs agent: equal masses, inelastic
-      for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
         const a = this.agents[i], c = this.agents[j];
         let dx = c.x - a.x, dy = c.y - a.y; const d2 = dx * dx + dy * dy, R = 2 * P.agentR;
         if (d2 >= R * R) continue;
@@ -177,17 +242,31 @@ class SoccerWorld {
         if (vn < 0) { a.vx += dx * vn / 2; a.vy += dy * vn / 2; c.vx -= dx * vn / 2; c.vy -= dy * vn / 2; }
       }
       // agents vs ball: the agent is much heavier, so only the ball gives way (a high ball flies over)
-      for (let i = 0; i < 4 && low(); i++) {
+      for (let i = 0; i < n && low(); i++) {
         const a = this.agents[i];
         let nx = b.x - a.x, ny = b.y - a.y; const d2 = nx * nx + ny * ny, R = P.agentR + P.ballR;
         if (d2 >= R * R) continue;
+        const how = this.seeThrough(i);
+        if (how === 1) continue;
+        if (how === 2) { // trapped: through the legs, to the feet in front, moving with the player
+          const ux = Math.sin(a.h), uy = Math.cos(a.h), r = reach(a.x, a.y, ux, uy, R, this.walls);
+          b.x = a.x + ux * r; b.y = a.y + uy * r;
+          b.vx = a.vx; b.vy = a.vy;
+          this.touch(i);
+          continue;
+        }
         let d = Math.sqrt(d2); if (d < 1e-6) { nx = Math.sin(a.h); ny = Math.cos(a.h); d = 0; } else { nx /= d; ny /= d; }
         b.x = a.x + nx * R; b.y = a.y + ny * R;
-        const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-        if (vn < 0) { b.vx -= (1 + P.bodyBounce) * vn * nx; b.vy -= (1 + P.bodyBounce) * vn * ny; }
+        const q = this.lastTouch;
+        if (q >= 0 && this.agents[q].team !== a.team && b.vx * b.vx + b.vy * b.vy < P.trapSpeed * P.trapSpeed) {
+          b.vx = a.vx; b.vy = a.vy;   // an opponent's slow ball: the first touch kills it
+        } else {
+          const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+          if (vn < 0) { b.vx -= (1 + P.bodyBounce) * vn * nx; b.vy -= (1 + P.bodyBounce) * vn * ny; }
+        }
         // kick: running into the ball while moving forward, with the ball in front
         const facing = Math.sin(a.h) * nx + Math.cos(a.h) * ny;
-        if (a.act[0] === 1 && a.cool <= 0 && facing > P.kickCone) {
+        if (a.act[0] === 1 && a.act[3] < 2 && a.cool <= 0 && facing > P.kickCone) {
           if (a.act[3] === 1) { // chip
             b.vx += nx * P.chipFwd; b.vy += ny * P.chipFwd;
             b.vz = P.chipUp; b.z = Math.max(b.z, 1e-3);
@@ -196,28 +275,29 @@ class SoccerWorld {
           }
           a.cool = P.kickCooldown;
         }
-        a.touched = true;
-        this.lastTouch = i;
+        this.touch(i);
       }
       // the walls hold the ball; if that leaves it inside an agent, the agent gives way instead
-      collideWalls(b, P.ballR, P.wallBounce);
-      crossbar(b);
-      for (const a of this.agents) {
+      collideSegs(b, P.ballR, P.wallBounce, this.walls);
+      crossbar(b, this.L, this.gh);
+      for (let i = 0; i < n; i++) {
+        const a = this.agents[i];
         if (!low()) break;
         let nx = a.x - b.x, ny = a.y - b.y; const d2 = nx * nx + ny * ny, R = P.agentR + P.ballR;
         if (d2 >= R * R || d2 < 1e-12) continue;
+        if (this.seeThrough(i) !== 0) continue;
         const d = Math.sqrt(d2); nx /= d; ny /= d;
         a.x = b.x + nx * R; a.y = b.y + ny * R;
         const vn = a.vx * nx + a.vy * ny;
         if (vn < 0) { a.vx -= vn * nx; a.vy -= vn * ny; }
       }
-      for (const a of this.agents) { collideWalls(a, P.agentR, 0); collideSegs(a, P.agentR, 0, GOAL_LINES); }
+      for (const a of this.agents) { collideSegs(a, P.agentR, 0, this.walls); collideSegs(a, P.agentR, 0, this.goalLines); }
     }
     // Touches for the ball_touch bonus. Dribbling bumps the ball every few steps, so a touch only counts
     // when contact begins and either someone else had the ball since this player's last counted touch,
     // or it's been 3 s. That pays for finding the ball and winning it, not for nudging it along.
     this.idleSteps = this.agents.some((a) => a.touched) ? 0 : this.idleSteps + 1;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < n; i++) {
       const a = this.agents[i];
       a.sincePaid += dt;
       a.newTouch = a.touched && !a.wasTouching && (this.lastPaid !== i || a.sincePaid > 3);
@@ -230,8 +310,8 @@ class SoccerWorld {
 
     this.steps++;
     // a goal counts once the whole ball is over the line
-    if (b.x > P.halfL + P.ballR && Math.abs(b.y) < P.goalHalf) return 0;
-    if (b.x < -P.halfL - P.ballR && Math.abs(b.y) < P.goalHalf) return 1;
+    if (b.x > this.L + P.ballR && Math.abs(b.y) < this.gh) return 0;
+    if (b.x < -this.L - P.ballR && Math.abs(b.y) < this.gh) return 1;
     return -1;
   }
 
@@ -247,19 +327,19 @@ class SoccerWorld {
   }
 
   // What each team pays for this step of play, as a share of stall_penalty (0 in the quiet last steps).
-  stallShare() { return this.steps <= P.maxSteps - P.stallQuiet ? 1 / P.maxSteps : 0; }
+  stallShare() { return this.steps <= this.maxSteps - P.stallQuiet ? 1 / this.maxSteps : 0; }
 
   // The idle-ball tax for this step, as a share of idle_penalty: 0 until the ball has sat untouched for
   // idleAfter steps, and 0 in the quiet last steps like the stall penalty.
   idleShare() { return this.idleSteps > P.idleAfter ? this.stallShare() : 0; }
 
-  timeUp() { return this.steps >= P.maxSteps; }
+  timeUp() { return this.steps >= this.maxSteps; }
 
   // Training wheels: how far the ball is toward team 1's goal, -1 (team 0's goal line) .. +1.
   // SoccerField pays team 0 ball_progress x (change in this) each step and team 1 the opposite, so it's
   // zero-sum and potential-based: a game's total is ball_progress x (where the ball ended - where it
   // started), and taking the ball back costs exactly what bringing it up paid. It can't be farmed.
-  progress() { return this.ball.x / P.halfL; }
+  progress() { return this.ball.x / this.L; }
 
   // 112 floats for agent i: 11 forward rays then 3 backward rays, each [6 tag one-hot, miss, fraction],
   // in the same order and encoding as RayPerceptionSensor.
@@ -294,8 +374,35 @@ class SoccerWorld {
     out[o++] = Math.min(1, dist / 40);                   // distance (the pitch diagonal is ~38 m)
     out[o++] = clamp1(right(b.vx, b.vy) / P.ballMax);    // where the ball is heading
     out[o++] = clamp1(fwd(b.vx, b.vy) / P.ballMax);
-    out[o++] = clamp1(right(a.vx, a.vy) / P.speed);      // how the player itself is moving
-    out[o++] = clamp1(fwd(a.vx, a.vy) / P.speed);
+    const lim = P.sprintMult;                            // how the player itself is moving
+    out[o++] = Math.max(-lim, Math.min(lim, right(a.vx, a.vy) / P.speed));
+    out[o++] = Math.max(-lim, Math.min(lim, fwd(a.vx, a.vy) / P.speed));
+    out[o++] = (this.k - 2) / 3;                         // players per side: 0 for 2v2, 1 for 5v5
+    // version 2: the sprint, who has the ball, and the teammates (nearest first)
+    out[o++] = a.sprint / P.sprintTime;
+    out[o++] = a.sprintCd / P.sprintCooldown;
+    const q = this.lastTouch;
+    out[o++] = q === i ? 1 : 0;
+    out[o++] = q >= 0 && q !== i && this.agents[q].team === a.team ? 1 : 0;
+    out[o++] = q >= 0 && this.agents[q].team !== a.team ? 1 : 0;
+    out[o++] = Math.min(1, this.idleSteps / P.idleAfter);
+    const mates = [];
+    for (let j = 0; j < this.agents.length; j++) {
+      const c = this.agents[j];
+      if (j === i || c.team !== a.team) continue;
+      const mx = c.x - a.x, my = c.y - a.y, md = Math.sqrt(mx * mx + my * my);
+      mates.push({ mx, my, md });
+    }
+    mates.sort((u, v) => u.md - v.md);
+    for (let m = 0; m < P.mates; m++) {
+      if (m < mates.length) {
+        const { mx, my, md } = mates[m];
+        out[o++] = md > 1e-6 ? right(mx, my) / md : 0;
+        out[o++] = md > 1e-6 ? fwd(mx, my) / md : 1;
+        out[o++] = Math.min(1, md / 40);
+        out[o++] = 1;
+      } else { out[o++] = 0; out[o++] = 0; out[o++] = 1; out[o++] = 0; }
+    }
     return out;
   }
 
@@ -312,12 +419,12 @@ class SoccerWorld {
       if (tt >= 0 && tt < best) { best = tt; tag = tg; }
     };
     circle(this.ball.x, this.ball.y, P.ballR + P.castRadius, 0);
-    for (let j = 0; j < 4; j++) {
+    for (let j = 0; j < this.agents.length; j++) {
       if (j === i) continue;
       const c = this.agents[j];
       circle(c.x, c.y, P.agentR + P.castRadius, c.team === a.team ? 4 : 5);
     }
-    for (const s of WALLS) {
+    for (const s of this.walls) {
       const ex = s.bx - s.ax, ey = s.by - s.ay;
       const den = dx * ey - dy * ex;
       if (Math.abs(den) < 1e-9) continue;
@@ -332,65 +439,76 @@ class SoccerWorld {
     return { tag, frac: tag >= 0 ? best / L : 1 };
   }
 
-  // Scripted player (checks the scene works; it isn't the agent). The one nearer the ball attacks:
-  // it gets behind the ball on the line to the goal and runs through it. The other one guards the
-  // space between the ball and its own goal. Returns [fwd, lat, turn, kick].
+  // Scripted player (checks and baselines; it isn't the agent), the same as soccer/game.py's autopilot:
+  // whoever on a team is nearest the ball attacks it from behind on the line to the goal (chipping over
+  // an opponent 2.5-7.5 m ahead in the lane, sprinting when the ball is over 6 m away); the rest guard
+  // the space between the ball and their own goal, spread across it. It never heel-passes.
+  // Returns [fwd, lat, turn, kick, sprint].
   autopilot(i) {
-    const a = this.agents[i], b = this.ball;
-    const mate = this.agents[i ^ 1];
+    const a = this.agents[i], b = this.ball, k = this.k, L = this.L, W = this.W;
+    const team = this.agents.map((c, j) => j).filter((j) => this.agents[j].team === a.team)
+      .sort((p, q) => Math.hypot(b.x - this.agents[p].x, b.y - this.agents[p].y) - Math.hypot(b.x - this.agents[q].x, b.y - this.agents[q].y));
+    const rank = team.indexOf(i);
     const atk = a.team === 0 ? 1 : -1; // direction of attack along x
-    const dMe = Math.hypot(b.x - a.x, b.y - a.y), dMate = Math.hypot(b.x - mate.x, b.y - mate.y);
     let tx, ty, charge = false, chip = 0;
-    if (dMe <= dMate + 0.3) {
-      const gx = atk * (P.halfL + 1), gy = 0;
-      let ux = gx - b.x, uy = gy - b.y; const ul = Math.hypot(ux, uy); ux /= ul; uy /= ul;
+    if (rank === 0) {
+      let ux = atk * (L + 1) - b.x, uy = -b.y; const ul = Math.hypot(ux, uy); ux /= ul; uy /= ul;
       const behind = P.agentR + P.ballR + 0.6;
-      const px = b.x - ux * behind, py = b.y - uy * behind;
-      // how well lined up: agent->ball against ball->goal
-      let vx = b.x - a.x, vy = b.y - a.y; const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
-      const align = vx * ux + vy * uy;
-      if (align > 0.85 && vl < 3) {
+      const vx = b.x - a.x, vy = b.y - a.y, vl = Math.hypot(vx, vy) || 1;
+      if ((vx * ux + vy * uy) / vl > 0.85 && vl < 3) {
         tx = b.x + ux; ty = b.y + uy; charge = true;
-        // chip it if an opponent stands in the shooting lane, far enough off to clear their head
-        for (const o of this.agents) {
+        for (const o of this.agents) {   // chip it over an opponent in the shooting lane
           if (o.team === a.team) continue;
-          const along = (o.x - b.x) * ux + (o.y - b.y) * uy;
-          const across = Math.abs((o.x - b.x) * -uy + (o.y - b.y) * ux);
+          const along = (o.x - b.x) * ux + (o.y - b.y) * uy, across = Math.abs((o.x - b.x) * -uy + (o.y - b.y) * ux);
           if (along > P.chipMin && along < P.chipMax && across < 1.3) chip = 1;
         }
-      }
-      else if ((a.x - b.x) * ux + (a.y - b.y) * uy > -0.3) {
+      } else if ((a.x - b.x) * ux + (a.y - b.y) * uy > -0.3) {
         // on the wrong side: swing round the ball, not through it
         const sx = -uy, sy = ux, side = ((a.x - b.x) * sx + (a.y - b.y) * sy) >= 0 ? 1 : -1;
         tx = b.x - ux * 1.5 + sx * side * 1.8; ty = b.y - uy * 1.5 + sy * side * 1.8;
-      } else { tx = px; ty = py; }
+      } else { tx = b.x - ux * behind; ty = b.y - uy * behind; }
     } else {
-      const ox = -atk * P.halfL;
-      tx = ox + (b.x - ox) * 0.35; ty = b.y * 0.35;
+      const ox = -atk * L, depth = rank === 1 ? 0.35 : 0.6;
+      const spread = k <= 2 ? 0 : (rank - 1 - (k - 2) / 2) * (W / Math.max(k - 1, 1));
+      tx = ox + (b.x - ox) * depth; ty = b.y * 0.35 + spread;
     }
-    tx = Math.max(-P.halfL + 0.6, Math.min(P.halfL - 0.6, tx));
-    ty = Math.max(-P.halfW + 0.6, Math.min(P.halfW - 0.6, ty));
+    tx = Math.max(-L + 0.6, Math.min(L - 0.6, tx));
+    ty = Math.max(-W + 0.6, Math.min(W - 0.6, ty));
     // drive: turn to face the target, walk forward when roughly facing it, strafe to correct
     const want = Math.atan2(tx - a.x, ty - a.y);
-    let err = want - a.h; err = Math.atan2(Math.sin(err), Math.cos(err));
+    const err = Math.atan2(Math.sin(want - a.h), Math.cos(want - a.h));
     const dist = Math.hypot(tx - a.x, ty - a.y);
     const turn = err > 0.08 ? 2 : err < -0.08 ? 1 : 0;
-    let fwd = 0, lat = 0;
-    if (charge || (dist > 0.35 && Math.abs(err) < 0.9)) fwd = 1;
-    if (dist > 0.35 && Math.abs(err) > 0.25 && Math.abs(err) < 2.4) lat = err > 0 ? 1 : 2;
-    return [fwd, lat, turn, chip];
+    const fwd = charge || (dist > 0.35 && Math.abs(err) < 0.9) ? 1 : 0;
+    const lat = dist > 0.35 && Math.abs(err) > 0.25 && Math.abs(err) < 2.4 ? (err > 0 ? 1 : 2) : 0;
+    const sprint = rank === 0 && Math.hypot(b.x - a.x, b.y - a.y) > 6 && Math.abs(err) < 0.5 ? 1 : 0;
+    return [fwd, lat, turn, chip, sprint];
   }
 }
 
 // The walls are tall glass boards, so collideWalls holds the ball at any height. The goal mouth is only
 // open below the crossbar: a ball too high to fit under it bounces back off the line.
-function crossbar(b) {
-  if (Math.abs(b.y) >= P.goalHalf || b.z + 2 * P.ballR <= P.crossbar) return;
+function crossbar(b, L = P.halfL, gh = P.goalHalf) {
+  if (Math.abs(b.y) >= gh || b.z + 2 * P.ballR <= P.crossbar) return;
   const s = b.x > 0 ? 1 : -1, ax = Math.abs(b.x);
-  if (ax > P.halfL - P.ballR && ax < P.halfL + P.ballR) {
-    b.x = s * (P.halfL - P.ballR);
+  if (ax > L - P.ballR && ax < L + P.ballR) {
+    b.x = s * (L - P.ballR);
     if (b.vx * s > 0) b.vx = -b.vx * 0.5;
   }
+}
+
+// How far from (x, y) along (ux, uy) the ball's centre can be put, up to want, without its edge going
+// past a wall (a heel pass or a trap next to the boards).
+function reach(x, y, ux, uy, want, segs = WALLS) {
+  let best = want;
+  for (const s of segs) {
+    const ex = s.bx - s.ax, ey = s.by - s.ay, den = ux * ey - uy * ex;
+    if (Math.abs(den) < 1e-9) continue;
+    const wx = s.ax - x, wy = s.ay - y;
+    const t = (wx * ey - wy * ex) / den, u = (wx * uy - wy * ux) / den;
+    if (t >= 0 && u >= 0 && u <= 1) best = Math.min(best, Math.max(0, t - P.ballR - 0.01));
+  }
+  return best;
 }
 
 function clamp1(v) { return Math.max(-1, Math.min(1, v)); }
@@ -411,13 +529,11 @@ function collideSegs(o, r, bounce, segs) {
   }
 }
 
-
-// ---------------------------------------------------------------- the brain
-// ML-Agents MA-POCA policy (SoccerTwos): 3 stacked frames of 121 observations (oldest first) -> 512 -> 512
-// (swish) -> four branches of logits: forward (none/forward/back), sideways (none/right/left),
-// turn (none/left/right), kick (ground/chip). Weights come as int8 rows with one float32 scale per row
-// (build.py), in the order the layers run.
-const STACK = 3, IN = STACK * OBS_SIZE, HID = 512, BRANCHES = [3, 3, 3, 2];
+// The policy (python_soccer_league, game version 2): 3 stacked frames of 144 observations (oldest first)
+// -> 512 -> 512 (swish) -> five branches of logits: forward (none/forward/back), sideways (none/right/left),
+// turn (none/left/right), kick (ground/chip/heel pass 0..6: left .. back .. right), sprint (no/go).
+// Weights come as int8 rows with one float32 scale per row (build.py), in the order the layers run.
+const STACK = 3, IN = STACK * OBS_SIZE, HID = 512, BRANCHES = [3, 3, 3, 2 + P.heelAims, 2];
 
 function makeBrain(q, scales) {
   // q: Int8Array of all weights, scales: Float32Array (one per output row, then the biases, float32)
@@ -434,7 +550,7 @@ function makeBrain(q, scales) {
   const h1 = new Float32Array(HID), h2 = new Float32Array(HID);
   const swish = (v) => v / (1 + Math.exp(-v));
   const probs = BRANCHES.map((n) => new Float64Array(n));
-  /** obs: 363 numbers (3 stacked frames) -> [fwd, lat, turn, kick]; rand() in [0, 1) samples, null takes the top choice. */
+  /** obs: 432 numbers (3 stacked frames) -> [fwd, lat, turn, kick, sprint]; rand() in [0, 1) samples, null takes the top choice. */
   function decide(obs, rand) {
     for (let j = 0; j < HID; j++) {
       let s = b0[j]; const row = j * IN;
@@ -476,13 +592,13 @@ class Stack {
   }
 }
 
-// A whole game the way training plays one: four players decide every 5 steps (10 a second), a goal or
-// 100 s ends it. policy(world, i, stackedObs) -> [fwd, lat, turn, kick].
+// A whole game the way training plays one: every player decides every 5 steps (10 a second), a goal or
+// the clock (100 s at 2v2) ends it. policy(world, i, stackedObs) -> [fwd, lat, turn, kick, sprint].
 function playGame(w, policy, stacks) {
   w.reset();
   for (const s of stacks) s.reset();
   for (;;) {
-    if (w.steps % 5 === 0) for (let i = 0; i < 4; i++) w.setAction(i, ...policy(w, i, stacks[i].push(w, i)));
+    if (w.steps % 5 === 0) for (let i = 0; i < w.agents.length; i++) w.setAction(i, ...policy(w, i, stacks[i].push(w, i)));
     const s = w.step();
     if (s >= 0) return { scorer: s, t: w.steps * P.dt };
     if (w.timeUp()) return { scorer: -1, t: w.steps * P.dt };
@@ -495,4 +611,4 @@ function decodeBrain(qB64, sB64, atobFn) {
 }
 
 if (typeof module !== "undefined")
-  module.exports = { P, TAGS, OBS_SIZE, RAY_OBS, RAYS, WALLS, GOAL_LINES, SoccerWorld, mulberry32, makeBrain, Stack, playGame, decodeBrain, STACK, IN, BRANCHES };
+  module.exports = { P, TAGS, OBS_SIZE, RAY_OBS, RAYS, WALLS, GOAL_LINES, SoccerWorld, mulberry32, makeBrain, Stack, playGame, decodeBrain, STACK, IN, BRANCHES, buildWalls, pitchScale };

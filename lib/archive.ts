@@ -51,6 +51,9 @@ function rng(seed: string) {
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
 }
 
+/** How much tighter the archive is framed than the room's own view (see build) */
+const ZOOM = 1.3;
+
 type Extra = { attr?: string; front?: string; frontInner?: string; sideInner?: string };
 
 export function createArchive(o: ArchiveOptions): ArchiveHandle {
@@ -122,6 +125,10 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     H = window.innerHeight;
     const D = W * 0.95, P = W * 0.72;
     scene.style.perspective = px(P);
+    /* frame the racks tighter: zoom the whole view, like a longer lens, about the vanishing
+       point (the tick keeps the two together). Zooming rather than moving the camera in keeps
+       the room's proportions, so the ceiling lights and the doorway sit just as designed. */
+    scene.style.transform = `scale(${ZOOM})`;
     const s = H * 0.32, baseH = H * 0.03, base = ""; /* no line along the foot of the walls (it crossed the doorway) */
 
     /* A lower ceiling than the gallery's: the wall above the door splits evenly into door,
@@ -138,7 +145,8 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     /* Drop ceiling, 5 tiles across. Troffers sit in columns 2 and 4, two tiles long: one set
        over the room and one nearer the visitor, a row of plain tiles between them. Rows count
        from the line overhead; ceiling-local y runs from its front edge, E in front of it. */
-    const tile = W / 5, Dc = D + E, rows = Math.ceil(Dc / tile);
+    /* the ceiling runs a few pixels past the back wall (lap), so no seam opens where they meet */
+    const lap = 4, tile = W / 5, Dc = D + E + lap, rows = Math.ceil(Dc / tile);
     const rowY = (r: number) => E + tile * r;
     const grid =
       [1, 2, 3, 4].map((c) => `<div class="tile" style="left:${px(tile * c)};top:0;bottom:0;width:2px"></div>`).join("") +
@@ -251,7 +259,7 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
       face("left", D, Hr, `translate3d(${px(-W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(90deg)`, base, "", ao(["top", "bottom", "right"], s)) +
       face("right", D, Hr, `translate3d(${px(W / 2)},${px(wallY)},${px(-D / 2)}) rotateY(-90deg)`, base, "", ao(["top", "bottom", "left"], s)) +
       face("floor", W, D, `translateY(${px(H / 2)}) translateZ(${px(-D / 2)}) rotateX(90deg)`, seams + pools + shadows, "", ao(["left", "right", "top"], s * 0.9)) +
-      face("ceil", W, Dc, `translateY(${px(yc)}) translateZ(${px((E - D) / 2)}) rotateX(-90deg)`, grid + fixtures, "", ao(["left", "right", "bottom"], s * 0.7)) +
+      face("ceil", W, Dc, `translateY(${px(yc)}) translateZ(${px((E - D - lap) / 2)}) rotateX(-90deg)`, grid + fixtures, "", ao(["left", "right", "bottom"], s * 0.7)) +
       pile;
     mark();
     settle(first);
@@ -334,7 +342,9 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
     const tx = reduceMotion ? cx : cx + mx * -34 * k, ty = reduceMotion ? 0 : my * -22 * k;
     ox += (tx - ox) * (reduceMotion ? 1 : 0.06);
     oy += (ty - oy) * (reduceMotion ? 1 : 0.06);
-    scene.style.perspectiveOrigin = `${(50 + ox).toFixed(2)}% ${(50 + oy).toFixed(2)}%`;
+    const origin = `${(50 + ox).toFixed(2)}% ${(50 + oy).toFixed(2)}%`;
+    scene.style.perspectiveOrigin = origin;
+    scene.style.transformOrigin = origin;
   }
 
   room.addEventListener("click", onRoomClick);
@@ -371,6 +381,7 @@ export function createArchive(o: ArchiveOptions): ArchiveHandle {
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("resize", onResize);
       room.innerHTML = "";
+      scene.style.transform = "";
     },
   };
 }

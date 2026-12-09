@@ -466,7 +466,9 @@ test("the archive's racks list the works on view, then the archived ones", async
   await expect(panel(page).locator(".list").first().locator("button")).toHaveCount(8);
   await expect(panel(page).locator(".list").nth(1).getByRole("button", { name: /Lightbulb/ })).toBeVisible();
 
-  /* picking one shows it framed and switches the panel to it */
+  /* picking one shows it framed and switches the panel to it (On view starts folded while the
+     archive holds works, so unfold it first) */
+  await panel(page).locator("details.arc-list summary").first().click();
   await panel(page).getByRole("button", { name: /Parking Lot/ }).click();
   await expect(panel(page).getByRole("heading", { name: "Parking Lot", level: 2 })).toBeVisible();
   await expect(page).toHaveURL(/#parking-lot$/);
@@ -531,7 +533,7 @@ test("phones get the archive as two lists, Gallery and Archived", async ({ page 
   await page.goto("/galleries/ai-playground/archive");
   await expect(page.locator(".flat-archive")).toBeVisible();
   await expect(page.locator(".flat-h")).toHaveText(["Gallery", "Archived"]);
-  await expect(page.locator(".arc-item")).toHaveCount(14);
+  await expect(page.locator(".arc-item")).toHaveCount(16);
   await page.locator(".arc-item summary", { hasText: "Biplane" }).click();
   await expect(page.locator("#biplane .plate")).toBeVisible();
 });
@@ -608,6 +610,51 @@ test("Soccer Twos waits in the archive, and its four players take the pitch in t
   await expect(game.locator("#status")).toContainText("You're Blue A");
   await game.getByRole("button", { name: "Brain: sure" }).click();
   await expect(game.getByRole("button", { name: "Brain: dice" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("Capture the Flag waits in the archive, and both teams take the field in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#capture-the-flag");
+  await expect(panel(page).getByRole("heading", { name: "Capture the Flag", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.locator("canvas#arena")).toBeAttached();
+  await expect(game.locator("#score")).toContainText("Blue");
+  await expect(game.locator("#brainlabel")).toContainText("gpu-main");
+  await game.getByRole("button", { name: "Teams: 8 v 8" }).click();
+  await expect(game.getByRole("button", { name: "Teams: 12 v 12" })).toBeVisible();
+  await game.getByRole("button", { name: "View: 3D" }).click();
+  await expect(game.getByRole("button", { name: "View: 2D" })).toBeVisible();
+  await game.getByRole("button", { name: "You play" }).click();
+  await expect(game.locator("#status")).toContainText("You're Blue 1");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("the Painter waits in the archive, and both brains paint in the screening room", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground/archive#painter");
+  await expect(panel(page).getByRole("heading", { name: "Painter", level: 2 })).toBeVisible();
+  await expect(page.locator(".preview")).toHaveClass(/playable/);
+  await page.locator(".preview").click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const game = page.frameLocator(".theatre iframe");
+  await expect(game.getByRole("button", { name: "Brain: PyTorch" })).toBeVisible();
+  /* the PyTorch brain loads (4 MB) and paints its first strokes */
+  await expect(game.locator("figcaption").first()).toContainText(/PyTorch\s*\d+%\s*[1-9]\d* of 24 strokes/, { timeout: 30_000 });
+  await game.getByRole("button", { name: "Brain: PyTorch" }).click();
+  await expect(game.getByRole("button", { name: "Brain: ML-Agents" })).toBeVisible();
+  await game.getByRole("button", { name: "Brain: ML-Agents" }).click();
+  await expect(game.locator("#score")).toContainText("ML-Agents", { timeout: 30_000 });
+  await expect(game.locator("figcaption", { hasText: "ML-Agents" })).toContainText(/ML-Agents\s*\d+%\s*[1-9]\d* of 24 strokes/, { timeout: 30_000 });
+  await game.getByRole("button", { name: "Scene: Village" }).click();
+  await expect(game.getByRole("button", { name: "Scene: Blocks" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".theatre")).not.toHaveClass(/on/);
   expect(errors).toEqual([]);
@@ -743,19 +790,19 @@ test("the AI Playground rehangs itself daily, in the order the works were made",
   const g = GALLERIES.find((x) => x.slug === "ai-playground")!;
   const day0 = rotate(g, "2026-12-07");
   expect(day0.works).toEqual(["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"]);
-  expect(day0.archive).toEqual(["walker", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher"]);
+  expect(day0.archive).toEqual(["walker", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher", "capture-the-flag", "painter"]);
   /* each day the oldest on view goes into the archive and the next newer one comes out */
   const day1 = rotate(g, "2026-12-08");
   expect(day1.works[0]).toBe("cube-guy");
   expect(day1.works[7]).toBe("walker");
-  expect(day1.archive).toEqual(["chameleon", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher"]);
-  /* fourteen works, so it comes round again every fourteen days */
-  expect(rotate(g, "2026-12-21").works).toEqual(day0.works);
+  expect(day1.archive).toEqual(["chameleon", "soccer-twos", "fingerspell", "lightbulb", "frog", "cipher", "capture-the-flag", "painter"]);
+  /* sixteen works, so it comes round again every sixteen days */
+  expect(rotate(g, "2026-12-23").works).toEqual(day0.works);
   /* every work on the walls or in the archive, never both, never twice */
   for (let d = 7; d < 30; d++) {
     const r = rotate(g, `2026-12-${String(d).padStart(2, "0")}`);
     const all = [...r.works, ...(r.archive ?? [])];
-    expect(new Set(all).size).toBe(14);
+    expect(new Set(all).size).toBe(16);
     expect(all.every((id) => id && WORKS[id])).toBe(true);
   }
   /* works in progress stay wrapped in the archive */
@@ -847,4 +894,20 @@ test("tabbing to a wall plinth's label lights up the plinth, like a floor plinth
   const i = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.i);
   await expect(page.locator(`.ped.front.kfocus[data-i="${i}"]`)).toHaveCount(1);
   await expect(page.locator(`.ped.hot[data-i="${i}"]`).first()).toBeAttached();
+});
+
+test("the archive's two lists fold: On view starts folded when there are archived works, open when there are none", async ({ page }) => {
+  await page.goto("/galleries/ai-playground/archive");
+  await page.getByRole("button", { name: "The racks: browse this gallery's archive" }).focus();
+  await page.keyboard.press("Enter");
+  const lists = panel(page).locator("details.arc-list");
+  await expect(lists.nth(0)).not.toHaveAttribute("open", "");
+  await expect(lists.nth(1)).toHaveAttribute("open", "");
+  await lists.nth(0).locator("summary").click();
+  await expect(lists.nth(0).locator(".list button").first()).toBeVisible();
+
+  await page.goto("/galleries/games-and-mods/archive");
+  await page.getByRole("button", { name: "The racks: browse this gallery's archive" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panel(page).locator("details.arc-list").nth(0)).toHaveAttribute("open", "");
 });

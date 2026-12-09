@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painter</title>
+<style>
+  /* Painter: a trained agent copies a generated landscape one stroke at a time. Two brains learned the same job:
+     torch-02 in plain PyTorch (torch_painter_agent) and painter-05 in Unity ML-Agents (unity_ml-agents_exhibits). */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { color: var(--soft); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+
+  #stage { position: fixed; left: 0; right: 0; display: flex; justify-content: center; align-items: flex-start; gap: var(--gap, 22px); }
+  figure { margin: 0; display: flex; flex-direction: column; align-items: center; }
+  figure .art { position: relative; background: var(--frame); padding: var(--mat, 10px); border-radius: 3px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.4); }
+  figure canvas { display: block; background: var(--wall); }
+  figcaption { margin-top: 10px; color: var(--frame); font-size: 13px; display: flex; align-items: center; gap: 7px;
+    white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+  figcaption .sw { width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(253, 252, 249, 0.8); flex: none;
+    transition: transform 0.2s; background: transparent; }
+  figcaption .sw.dip { transform: scale(1.45); }
+  figcaption .num { color: #fff; font-weight: 700; }
+  figcaption .dim { opacity: 0.72; }
+  figure.ref figcaption { opacity: 0.85; }
+  .loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+    color: var(--soft); font-size: 13px; padding: 20px; }
+
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible, .bar input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar label { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; min-height: 40px; white-space: nowrap;
+    border: 1px solid rgba(42, 40, 37, 0.35); border-radius: 999px; }
+  .bar input[type=range] { width: 130px; accent-color: var(--ink); }
+  .bar output { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .hint { left: 0; right: 0; bottom: 74px; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  @media (max-width: 1000px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+    .bar label { min-height: 36px; font-size: 13px; }
+    .bar input[type=range] { width: 100px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    .hint { display: none; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="ui top">
+  <div class="plaque"><b>Painter</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score"></div>
+</div>
+
+<main id="stage"></main>
+
+<p class="ui hint" id="hint">Each stroke, the brain dips its brush in one of the reference's colours, then picks a shape (box, oval or peak)
+  and where it goes. Nobody showed it how to paint: it learned by trying. Slide Strokes to give it more or fewer.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="brainbtn">Brain: PyTorch</button>
+  <label title="How many strokes the brain gets for a painting">Strokes <input id="budget" type="range" min="3" max="96" value="24"
+    aria-label="Strokes"><output id="budgetout">24</output></label>
+  <button id="lessonbtn">Scene: Village</button>
+  <button id="newbtn">New scene</button>
+  <button id="colorbtn">Recolor</button>
+  <button id="speedbtn">Speed: 1×</button>
+  <button id="savebtn">Save wallpaper</button>
+</nav>
+
+<script id="core">
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAINS = %%BRAINS%%;
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rand = mulberry32((Math.random() * 4294967296) >>> 0);
+const NAMES = { torch: "PyTorch", unity: "ML-Agents" };
+const MODES = [["torch"], ["unity"], ["torch", "unity"]];
+const MODE_NAMES = ["PyTorch", "ML-Agents", "Both"];
+const SPEEDS = [1, 2, 4, 0.5];
+const STROKE_MS = 900; // one stroke at 1x: the dip, then the box, then the paint
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+/* ---------------- The brains, each in its own worker ---------------- */
+function workerMain() {
+  let brain = null, job = null;
+  const rng = mulberry32((Math.random() * 4294967296) >>> 0);
+  onmessage = async (e) => {
+    const m = e.data;
+    if (m.type === "load") {
+      try {
+        const r = await fetch(m.url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        let buf;
+        if (r.body && r.body.getReader) {
+          const total = m.manifest.bytes, reader = r.body.getReader(), u = new Uint8Array(total);
+          let got = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            u.set(value.subarray(0, Math.max(0, total - got)), got);
+            got += value.length;
+            postMessage({ type: "progress", got: Math.min(got, total), total });
+          }
+          buf = u.buffer;
+        } else buf = await r.arrayBuffer();
+        brain = unpackBrain(buf, m.manifest);
+        postMessage({ type: "loaded" });
+        step();
+      } catch (err) { postMessage({ type: "error", msg: String(err && err.message || err) }); }
+    } else if (m.type === "paint") {
+      job = { id: m.id, p: new Painting(new Int8Array(m.target), m.c, m.budget) };
+      step();
+    } else if (m.type === "stop") job = null;
+  };
+  function step() {
+    const j = job;
+    if (!j || !brain) return;
+    if (j.p.done) { postMessage({ type: "done", id: j.id }); job = null; return; }
+    const r = j.p.stroke(brain, rng);
+    postMessage({ type: "stroke", id: j.id, slot: r.slot, rolled: r.rolled, stroke: r.stroke, score: j.p.score, left: j.p.left });
+    setTimeout(step, 0); // lets a newer painting or a stop in
+  }
+}
+const workerURL = URL.createObjectURL(new Blob([$("core").textContent, `\n;(${workerMain.toString()})();\n`],
+  { type: "text/javascript" }));
+const workers = {};
+function worker(kind) {
+  if (workers[kind]) return workers[kind];
+  const wk = { w: new Worker(workerURL), kind, loaded: false, progress: 0, error: null };
+  wk.w.onmessage = (e) => onWorker(kind, e.data);
+  wk.w.postMessage({ type: "load", url: new URL(BRAINS[kind].file, location.href).href, manifest: BRAINS[kind] });
+  return (workers[kind] = wk);
+}
+
+/* ---------------- State ---------------- */
+const S = {
+  mode: 0, lesson: 4, budget: 24, speed: 0, paintId: 0,
+  pal: palette(rand), scene: null, target: null, seed: 0,
+  panels: [], ref: null, lastTouch: -1e9, autoTimer: 0,
+};
+
+/* ---------------- Drawing ---------------- */
+const css = (rgb) => `rgb(${rgb.map((v) => Math.round(v * 255)).join(",")})`;
+function shapePath(ctx, st, w, h) {
+  const x0 = st.u0 * w, y0 = st.v0 * h, x1 = st.u1 * w, y1 = st.v1 * h;
+  ctx.beginPath();
+  if (st.shape === RECT) ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  else if (st.shape === ELLIPSE) ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.max(0.01, (x1 - x0) / 2), Math.max(0.01, (y1 - y0) / 2), 0, 0, Math.PI * 2);
+  else { ctx.moveTo((x0 + x1) / 2, y0); ctx.lineTo(x1, y1); ctx.lineTo(x0, y1); ctx.closePath(); }
+}
+function paintStroke(ctx, st, w, h, pal, wipe = 1) {
+  ctx.save();
+  if (wipe < 1) { ctx.beginPath(); ctx.rect(0, 0, w * (st.u0 + (st.u1 - st.u0) * wipe), h); ctx.clip(); }
+  shapePath(ctx, st, w, h);
+  ctx.fillStyle = css(pal[st.slot]);
+  ctx.fill();
+  ctx.restore();
+}
+let grainCanvas = null;
+function grain(ctx, w, h) {
+  if (!grainCanvas) {
+    grainCanvas = document.createElement("canvas");
+    grainCanvas.width = grainCanvas.height = 192;
+    const g = grainCanvas.getContext("2d"), im = g.createImageData(192, 192), r = mulberry32(7);
+    for (let i = 0; i < im.data.length; i += 4) {
+      const v = 128 + (r() - 0.5) * 110;
+      im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+  }
+  ctx.save();
+  ctx.globalAlpha = 0.07; ctx.globalCompositeOperation = "overlay";
+  ctx.fillStyle = ctx.createPattern(grainCanvas, "repeat");
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+function drawAll(ctx, strokes, w, h, pal) {
+  ctx.fillStyle = "#fdfcf9";
+  ctx.fillRect(0, 0, w, h);
+  for (const st of strokes) paintStroke(ctx, st, w, h, pal);
+}
+
+/* ---------------- Panels ---------------- */
+function figureEl(label, cls) {
+  const f = document.createElement("figure");
+  if (cls) f.className = cls;
+  f.innerHTML = `<div class="art"><canvas></canvas><div class="loading" hidden></div></div><figcaption></figcaption>`;
+  f.querySelector("canvas").setAttribute("role", "img");
+  f.querySelector("canvas").setAttribute("aria-label", label);
+  return f;
+}
+function buildStage() {
+  for (const p of S.panels) if (workers[p.kind]) workers[p.kind].w.postMessage({ type: "stop" });
+  const stage = $("stage");
+  stage.innerHTML = "";
+  const kinds = MODES[S.mode];
+  S.panels = kinds.map((kind) => {
+    const el = figureEl(`The ${NAMES[kind]} brain's painting`);
+    return { kind, el, canvas: el.querySelector("canvas"), loading: el.querySelector(".loading"), cap: el.querySelector("figcaption"),
+      strokes: [], queue: [], cur: null, score: 0, left: S.budget, done: false, brush: -1, base: null };
+  });
+  S.ref = { el: figureEl("The reference picture the brains are copying", "ref") };
+  S.ref.canvas = S.ref.el.querySelector("canvas");
+  S.ref.el.querySelector("figcaption").textContent = "Reference";
+  // one brain: painting, then the reference; both: PyTorch, reference, ML-Agents
+  const order = S.panels.length === 1 ? [S.panels[0].el, S.ref.el] : [S.panels[0].el, S.ref.el, S.panels[1].el];
+  for (const e of order) stage.appendChild(e);
+  layout();
+}
+function layout() {
+  const top = document.querySelector(".top").getBoundingClientRect().bottom + 14;
+  const bar = $("bar").getBoundingClientRect().top - 14 - ($("hint").hidden || getComputedStyle($("hint")).display === "none" ? 0 : 34);
+  const n = S.panels.length, refK = 0.42, gap = innerWidth < 720 ? 10 : 22, mat = innerWidth < 720 ? 5 : 10, capH = 34;
+  const availH = Math.max(120, bar - top - capH - 2 * mat), availW = innerWidth - 24 - (n + 1) * (2 * mat) - n * gap;
+  const h = Math.floor(Math.min(availH, availW / ((n + refK) * (W / H))));
+  const w = Math.round(h * W / H);
+  const stage = $("stage");
+  stage.style.top = `${top}px`;
+  stage.style.setProperty("--gap", `${gap}px`);
+  stage.style.setProperty("--mat", `${mat}px`);
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  for (const p of S.panels) sizeCanvas(p.canvas, w, h, dpr);
+  sizeCanvas(S.ref.canvas, Math.round(w * refK), Math.round(h * refK), dpr);
+  for (const p of S.panels) { p.base = null; }
+  redrawRef();
+}
+function sizeCanvas(c, w, h, dpr) {
+  c.style.width = `${w}px`; c.style.height = `${h}px`;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+}
+function redrawRef() {
+  if (!S.scene) return;
+  const c = S.ref.canvas, ctx = c.getContext("2d");
+  drawAll(ctx, S.scene, c.width, c.height, S.pal);
+  grain(ctx, c.width, c.height);
+}
+/** The strokes so far, kept on an offscreen canvas so each frame only adds the one being painted. */
+function baseFor(p) {
+  if (p.base && p.base.width === p.canvas.width && p.base.height === p.canvas.height) return p.base;
+  p.base = document.createElement("canvas");
+  p.base.width = p.canvas.width; p.base.height = p.canvas.height;
+  drawAll(p.base.getContext("2d"), p.strokes, p.base.width, p.base.height, S.pal);
+  return p.base;
+}
+
+/* ---------------- Painting ---------------- */
+function newScene() {
+  S.seed = (rand() * 4294967296) >>> 0;
+  const r = mulberry32(S.seed);
+  S.scene = scene(LESSONS[S.lesson][1], r);
+  S.target = render(S.scene);
+  S.pal = palette(r);
+  redrawRef();
+  start();
+}
+function start() {
+  clearTimeout(S.autoTimer);
+  S.paintId++;
+  for (const p of S.panels) {
+    Object.assign(p, { strokes: [], queue: [], cur: null, score: 0, left: S.budget, done: false, brush: -1, base: null });
+    const wk = worker(p.kind);
+    wk.w.postMessage({ type: "paint", id: S.paintId, target: S.target.buffer.slice(0), c: LESSONS[S.lesson][1], budget: S.budget });
+  }
+  refresh();
+}
+function onWorker(kind, m) {
+  const wk = workers[kind];
+  if (m.type === "progress") { wk.progress = m.got / m.total; refresh(); return; }
+  if (m.type === "loaded") { wk.loaded = true; refresh(); return; }
+  if (m.type === "error") { wk.error = m.msg; refresh(); return; }
+  if (m.id !== S.paintId) return;
+  const p = S.panels.find((q) => q.kind === kind);
+  if (p) p.queue.push(m);
+}
+function tick(now) {
+  const ms = STROKE_MS / SPEEDS[S.speed];
+  for (const p of S.panels) {
+    if (!p.cur && p.queue.length) {
+      const ev = p.queue.shift();
+      if (ev.type === "done") { p.done = true; afterDone(); }
+      else p.cur = { ev, t0: now, dur: reduceMotion ? 0 : ms };
+    }
+    const ctx = p.canvas.getContext("2d"), w = p.canvas.width, h = p.canvas.height;
+    ctx.drawImage(baseFor(p), 0, 0);
+    if (p.cur) {
+      const { ev, t0, dur } = p.cur, t = dur ? (now - t0) / dur : 1, st = ev.stroke;
+      if (p.brush !== ev.slot || !p.shown) { p.brush = ev.slot; p.shown = true; refresh(); }
+      // 0..0.3 dip; 0.3..0.5 the box; 0.5..1 the paint goes on, left to right
+      if (t >= 0.3 && t < 1) {
+        ctx.save();
+        ctx.setLineDash([Math.max(3, w / 60), Math.max(3, w / 60)]);
+        ctx.lineWidth = Math.max(1, w / 220);
+        ctx.strokeStyle = "rgba(42,40,37,0.75)";
+        ctx.strokeRect(st.u0 * w, st.v0 * h, (st.u1 - st.u0) * w, (st.v1 - st.v0) * h);
+        ctx.restore();
+      }
+      if (t >= 0.5) paintStroke(ctx, st, w, h, S.pal, Math.min(1, (t - 0.5) / 0.5));
+      if (t >= 1) {
+        p.strokes.push(st);
+        paintStroke(baseFor(p).getContext("2d"), st, w, h, S.pal);
+        p.score = ev.score; p.left = ev.left; p.cur = null; p.shown = false;
+        refresh();
+      }
+    }
+    grain(ctx, w, h);
+  }
+  requestAnimationFrame(tick);
+}
+function afterDone() {
+  refresh();
+  if (!S.panels.every((p) => p.done)) return;
+  clearTimeout(S.autoTimer);
+  // a gallery left alone keeps painting: a new scene after a pause, unless someone's been using it
+  S.autoTimer = setTimeout(() => { if (performance.now() - S.lastTouch > 45000) newScene(); }, 9000);
+}
+
+/* ---------------- Words ---------------- */
+function refresh() {
+  const busy = S.panels.find((p) => !p.done);
+  let status = "";
+  for (const p of S.panels) {
+    const wk = workers[p.kind], name = NAMES[p.kind];
+    p.loading.hidden = !!(wk && wk.loaded);
+    if (wk && wk.error) p.loading.textContent = `Couldn't load the ${name} brain (${wk.error}).`;
+    else if (wk && !wk.loaded) p.loading.textContent = `Loading the ${name} brain… ${pct(wk.progress)} of ${(BRAINS[p.kind].bytes / 1e6).toFixed(1)} MB`;
+    const n = S.budget - p.left;
+    const sw = p.brush >= 0 ? `background:${css(S.pal[p.brush])}` : "";
+    p.cap.innerHTML = `<span class="sw${p.cur ? " dip" : ""}" style="${sw}" title="${p.brush >= 0 ? "Paint: " + SLOT_NAMES[p.brush] : ""}"></span>` +
+      `<span>${name}</span><span class="num">${pct(p.score)}</span><span class="dim">${n} of ${S.budget} strokes</span>` +
+      (p.cur && p.cur.ev.rolled ? `<span class="dim" title="Its top choice would only undo an earlier stroke, so it rolled from its own odds, as in training">· rolled the dice</span>` : "");
+    if (wk && !wk.loaded && !wk.error) status = `loading the ${name} brain`;
+  }
+  if (!status) status = busy ? `painting stroke ${Math.min(S.budget, S.budget - busy.left + 1)} of ${S.budget}` : "finished";
+  $("status").textContent = `${LESSONS[S.lesson][0]} scene · ${status}`;
+  $("score").innerHTML = S.panels.length === 1
+    ? `Likeness <b>${pct(S.panels[0].score)}</b>`
+    : S.panels.map((p) => `${NAMES[p.kind]} <b>${pct(p.score)}</b>`).join(" · ");
+  $("brainbtn").textContent = `Brain: ${MODE_NAMES[S.mode]}`;
+  $("lessonbtn").textContent = `Scene: ${LESSONS[S.lesson][0]}`;
+  $("speedbtn").textContent = `Speed: ${SPEEDS[S.speed] === 0.5 ? "½" : SPEEDS[S.speed]}×`;
+  $("budgetout").textContent = S.budget;
+}
+
+/* ---------------- Wallpaper ---------------- */
+function save() {
+  S.panels.forEach((p, i) => {
+    const c = document.createElement("canvas");
+    c.width = 1080; c.height = 1920;
+    const ctx = c.getContext("2d");
+    drawAll(ctx, p.strokes, 1080, 1920, S.pal);
+    grain(ctx, 1080, 1920);
+    c.toBlob((b) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = `painter-${S.seed.toString(36)}-${p.kind === "torch" ? "pytorch" : "ml-agents"}.png`;
+      setTimeout(() => { a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }, i * 400);
+    }, "image/png");
+  });
+}
+
+/* ---------------- Controls ---------------- */
+function touched() {
+  S.lastTouch = performance.now();
+  if (!$("hint").hidden) { $("hint").style.opacity = "0"; setTimeout(() => { $("hint").hidden = true; layout(); }, 600); }
+}
+$("brainbtn").onclick = () => { touched(); S.mode = (S.mode + 1) % MODES.length; buildStage(); start(); };
+$("budget").oninput = () => { S.budget = +$("budget").value; $("budgetout").textContent = S.budget; };
+$("budget").onchange = () => { touched(); start(); };
+$("lessonbtn").onclick = () => { touched(); S.lesson = (S.lesson + 1) % LESSONS.length; newScene(); };
+$("newbtn").onclick = () => { touched(); newScene(); };
+$("colorbtn").onclick = () => {
+  touched(); S.pal = palette(rand);
+  for (const p of S.panels) p.base = null;
+  redrawRef(); refresh();
+};
+$("speedbtn").onclick = () => { touched(); S.speed = (S.speed + 1) % SPEEDS.length; refresh(); };
+$("savebtn").onclick = () => { touched(); save(); };
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) {}
+  }
+});
+addEventListener("resize", () => layout());
+setTimeout(() => { if (S.lastTouch < 0 && !$("hint").hidden) { $("hint").style.opacity = "0"; setTimeout(() => { $("hint").hidden = true; layout(); }, 600); } }, 20000);
+
+buildStage();
+newScene();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

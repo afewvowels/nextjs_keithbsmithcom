@@ -41,6 +41,11 @@ export default function Archive({ slug }: { slug: string }) {
   const [cur, setCur] = useState(-1);
   const [peek, setPeek] = useState(-1);
   const [mapOpen, setMapOpen] = useState(false);
+  /** The list panel's two folds, as the visitor last left them (null: not touched yet) */
+  const [foldOpen, setFoldOpen] = useState<{ onView: boolean | null; archived: boolean | null }>({
+    onView: null,
+    archived: null,
+  });
   /** The preview's box, worked out from the window when a piece opens */
   const [pv, setPv] = useState<{ left: number; top: number; size: number } | null>(null);
   const [pvOn, setPvOn] = useState(false);
@@ -301,10 +306,36 @@ export default function Archive({ slug }: { slug: string }) {
               {stored.length ? `, ${stored.length} archived here` : ", nothing archived yet"}. Pick one to pull it from
               the rack.
             </p>
-            <h3>On view in Gallery {g.number}</h3>
-            {onView.length ? <ul className="list">{onView.map(row)}</ul> : <p className="small">Nothing on view yet.</p>}
-            <h3>Archived works</h3>
-            {stored.length ? <ul className="list">{stored.map(row)}</ul> : <p className="small">Nothing archived yet.</p>}
+            {/* Two collapsible lists. With works in storage, the archive's own list is the open one and
+                the gallery's (already on its walls) starts folded; with none, the gallery's is open. */}
+            <details
+              className="arc-list"
+              open={foldOpen.onView ?? !stored.length}
+              onToggle={(e) => {
+                const open = e.currentTarget.open;
+                setFoldOpen((f) => ({ ...f, onView: open }));
+              }}
+            >
+              <summary>
+                <h3>On view in Gallery {g.number}</h3>
+                <span className="count">{onView.length}</span>
+              </summary>
+              {onView.length ? <ul className="list">{onView.map(row)}</ul> : <p className="small">Nothing on view yet.</p>}
+            </details>
+            <details
+              className="arc-list"
+              open={foldOpen.archived ?? true}
+              onToggle={(e) => {
+                const open = e.currentTarget.open;
+                setFoldOpen((f) => ({ ...f, archived: open }));
+              }}
+            >
+              <summary>
+                <h3>Archived works</h3>
+                <span className="count">{stored.length}</span>
+              </summary>
+              {stored.length ? <ul className="list">{stored.map(row)}</ul> : <p className="small">Nothing archived yet.</p>}
+            </details>
             <div className="pnav">
               <button type="button" className="back-btn" onClick={closeAll}>
                 Step back

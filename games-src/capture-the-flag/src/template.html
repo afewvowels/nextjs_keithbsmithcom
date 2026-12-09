@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capture the Flag</title>
+<style>
+  /* Capture the Flag: two teams, one shared trained brain. Museum chrome over an arena drawn in perspective, or flat from above. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; --blue: #2973f2; --red: #e5484d; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  canvas#arena { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: pointer; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.92); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #score { font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  #score .bl { color: var(--blue); font-weight: 700; } #score .rd { color: var(--red); font-weight: 700; }
+  #score .clock { color: var(--soft); margin: 0 10px; }
+  #eyes { right: 14px; top: 58px; padding: 8px 10px; border-radius: 10px; background: rgba(253, 252, 249, 0.92);
+    border: 1px solid var(--ink); pointer-events: none; width: 176px; font-variant-numeric: tabular-nums; }
+  #eyes .who { font-weight: 700; font-size: 13px; }
+  #eyes .cap { font-size: 11px; color: var(--soft); margin: 2px 0 6px; line-height: 1.3; }
+  #eyes .g { font-size: 11px; color: var(--ink); margin-top: 7px; font-weight: 700; }
+  #eyes canvas { display: block; width: 176px; height: 176px; border-radius: 4px; }
+  #eyes .h { font-size: 11px; color: var(--soft); margin-top: 8px; }
+  #eyes .state { font-size: 11px; color: var(--soft); margin-top: 4px; min-height: 1.3em; }
+  #eyes .key { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 10.5px; color: var(--soft); margin-top: 6px; }
+  #eyes .key i { display: inline-block; width: 8px; height: 8px; vertical-align: -1px; margin-right: 3px; border-radius: 2px; }
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.9); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .hint { left: 0; right: 0; bottom: 74px; text-align: center; color: var(--frame); font-size: 13px; margin: 0; padding: 0 16px;
+    pointer-events: none; transition: opacity 0.6s; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+  #flash { left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.9); font-size: 40px; font-weight: 700; letter-spacing: 0.02em;
+    padding: 6px 26px; border-radius: 14px; opacity: 0; transition: opacity 0.25s, transform 0.25s; pointer-events: none; white-space: nowrap; }
+  #flash.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  @media (max-width: 1100px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+    .hint { bottom: 120px; }
+  }
+  @media (max-width: 720px) {
+    .top { flex-direction: column; gap: 6px; }
+    #status { display: block; margin: 2px 0 0; }
+    #eyes { display: none !important; }
+    #flash { font-size: 28px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="arena" tabindex="0" aria-label="A walled arena split into a blue half and a red half, each with a flag and a jail. Two teams of cubes, all driven by the same trained agent, try to bring the other team's flag home while tagging intruders on their own side."></canvas>
+<div class="ui top">
+  <div class="plaque"><b>Capture the Flag</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="score" aria-live="polite"></div>
+</div>
+<div class="ui plaque" id="flash" aria-hidden="true"></div>
+<div class="ui" id="eyes" aria-hidden="true">
+  <div class="who" id="who">Blue 1</div>
+  <div class="cap">What it sees: 15 by 15 squares around it, hidden behind walls in grey, and the odds of each move, four times a second.</div>
+  <canvas id="view" width="352" height="352"></canvas>
+  <div class="key"><span><i style="background:#2973f2"></i>blue</span><span><i style="background:#e5484d"></i>red</span>
+    <span><i style="background:#5b6270"></i>wall</span><span><i style="background:#b9b4aa"></i>hidden</span></div>
+  <div class="g">Where it wants to go</div>
+  <canvas id="moves" width="352" height="200"></canvas>
+  <div class="state" id="mstate"></div>
+  <div class="h" id="brainlabel"></div>
+</div>
+<p class="ui hint" id="hint">Every cube runs the same brain, trained by playing against itself. Grab the other team's flag and bring it back over the middle line; get tagged on their side and you go to their jail until a teammate touches it. Click a player to see what it sees.</p>
+<nav class="ui bar" id="bar" aria-label="Exhibit controls">
+  <button id="new">New match</button>
+  <button id="teams">Teams: 8 v 8</button>
+  <button id="you" aria-pressed="false">You play</button>
+  <button id="dice" aria-pressed="false">Brain: sure</button>
+  <button id="view2d">View: 3D</button>
+  <button id="cam">Camera: orbit</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="eyesbtn" aria-pressed="true">Its eyes</button>
+</nav>
+
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAIN = "%%BRAIN%%";
+const BRAIN_LABEL = "%%BRAIN_LABEL%%";
+const decide = decodeBrain(BRAIN, atob);
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const params = new URLSearchParams(location.search);
+
+/* ---------------- Match state ---------------- */
+const TEAM_COL = ["#2973f2", "#e5484d"], JAILED_COL = ["#1f4f9e", "#a3363a"], TEAM_NAME = ["Blue", "Red"];
+const SIZES = [4, 6, 8, 12, 16, 24, 30], SPEEDS = [1, 2, 4], CAMS = ["orbit", "stand", "overhead", "follow"];
+let n = SIZES.includes(+params.get("teams")) ? +params.get("teams") : 8;
+let world, prev, yaw, probs, acts, score = [0, 0], selected = 0, human = -1;
+let sampled = params.get("dice") === "1", showEyes = true, flat = params.get("view") === "2d";
+let paused = false, speedIdx = 0, camIdx = 0, pauseUntil = 0, roundOver = null;
+const dice = mulberry32((Math.random() * 2 ** 31) | 0);
+const img = new Uint8Array(C_OBS * 225), extra = new Float32Array(N_EXTRA);
+const selImg = new Uint8Array(C_OBS * 225);
+let effects = [];
+
+function makeWorld() {
+  world = new CTFWorld(n, (Math.random() * 2 ** 31) | 0);
+  acts = new Int32Array(2 * n);
+  probs = Array.from({ length: 2 * n }, () => new Float64Array(N_ACTIONS));
+  yaw = Float64Array.from({ length: 2 * n }, (_, i) => (i < n ? Math.PI / 2 : -Math.PI / 2));
+  prev = { x: new Float64Array(2 * n), y: new Float64Array(2 * n), yaw: new Float64Array(2 * n), jailed: new Uint8Array(2 * n) };
+  selected = Math.min(selected, 2 * n - 1);
+  camPos = null;
+}
+function newRound() {
+  world.newMap(); world.reset();
+  for (let i = 0; i < 2 * n; i++) yaw[i] = i < n ? Math.PI / 2 : -Math.PI / 2;
+  effects = []; roundOver = null;
+  snapshot(); think();
+}
+function newMatch() { score = [0, 0]; newRound(); setStatus("New match"); drawScore(); }
+function snapshot() {
+  for (let i = 0; i < 2 * n; i++) { prev.x[i] = world.ax[i]; prev.y[i] = world.ay[i]; prev.yaw[i] = yaw[i]; prev.jailed[i] = world.jailed[i]; }
+}
+const nameOf = (i) => `${TEAM_NAME[i < n ? 0 : 1]} ${(i % n) + 1}`;
+
+/* ---------------- Human player ---------------- */
+const keys = new Set();
+function humanAction() {
+  const k = (c) => keys.has(c);
+  const dx = (k("KeyD") || k("ArrowRight") ? 1 : 0) - (k("KeyA") || k("ArrowLeft") ? 1 : 0);
+  const dy = (k("KeyS") || k("ArrowDown") ? 1 : 0) - (k("KeyW") || k("ArrowUp") ? 1 : 0);
+  return world.actionFor(human, dx, dy, k("ShiftLeft") || k("ShiftRight"));
+}
+
+/* ---------------- One tick (4 a second): everyone decides, then the world moves ---------------- */
+function think() {
+  for (let i = 0; i < 2 * n; i++) {
+    if (i === human) continue;
+    if (world.jailed[i]) { acts[i] = 0; continue; }   // moves do nothing in jail
+    world.observe(i, img, extra);
+    acts[i] = decide(img, extra, sampled ? dice : null);
+    probs[i].set(decide.probs);
+  }
+}
+function tick() {
+  if (human >= 0) acts[human] = humanAction();
+  snapshot();
+  const ev = world.step(acts);
+  for (let i = 0; i < 2 * n; i++) {
+    const dx = world.ax[i] - prev.x[i], dy = world.ay[i] - prev.y[i];
+    if ((dx || dy) && Math.max(Math.abs(dx), Math.abs(dy)) <= 2) yaw[i] = Math.atan2(dx, dy);
+  }
+  const now = performance.now();
+  for (const [j, i, x, y] of ev.tags) effects.push({ kind: "tag", x, y, col: TEAM_COL[j < n ? 0 : 1], t0: now });
+  for (const [i] of ev.breaks) { const [jx, jy] = world.keys[i < n ? 1 : 0][1]; effects.push({ kind: "break", x: jx, y: jy, col: TEAM_COL[i < n ? 0 : 1], t0: now }); }
+  if (ev.breaks.length) setStatus(`${nameOf(ev.breaks[0][0])} breaks ${ev.breaks[0][1]} out of jail`);
+  else if (ev.pickups.length) setStatus(`${nameOf(ev.pickups[0])} has ${TEAM_NAME[ev.pickups[0] < n ? 1 : 0].toLowerCase()}'s flag`);
+  else if (ev.drops.length) setStatus(`${nameOf(ev.drops[0])} is caught with the flag`);
+  if (world.end !== END_NONE) {
+    const t = world.tsteps / TICKS_PER_SECOND;
+    if (ev.capture >= 0) {
+      score[ev.capture]++;
+      setStatus(`${nameOf(ev.capturer)} brings the flag home after ${t.toFixed(1)} s`);
+      flashText("CAPTURED!", TEAM_COL[ev.capture]);
+    } else {
+      setStatus(`${t.toFixed(0)} seconds and nobody got a flag home: a fresh map`);
+      flashText("TIME", "#4d4a45");
+    }
+    drawScore();
+    roundOver = true;
+    pauseUntil = performance.now() + (reduceMotion ? 900 : 1800);
+    return;
+  }
+  think();
+}
+function flashText(t, col) {
+  const g = $("flash"); g.textContent = t; g.style.color = col;
+  g.classList.add("on"); setTimeout(() => g.classList.remove("on"), 1400);
+}
+
+/* ---------------- Where things are drawn: jailed players spread over their jail's 3x3 ---------------- */
+function jailSpots() {
+  const spot = {}, count = [0, 0];
+  for (let i = 0; i < 2 * n; i++) {
+    if (!world.jailed[i]) continue;
+    const owner = i < n ? 1 : 0, k = count[owner]++ % 9, [jx, jy] = world.keys[owner][1];
+    spot[i] = [jx - 1 + (k % 3), jy - 1 + Math.floor(k / 3)];
+  }
+  return [spot, count];
+}
+/** interpolated cell coordinates and heading of every player */
+function positions(alpha) {
+  const [spot, count] = jailSpots(), out = [];
+  for (let i = 0; i < 2 * n; i++) {
+    let ax = prev.x[i], ay = prev.y[i], bx = world.ax[i], by = world.ay[i];
+    const jump = Math.max(Math.abs(bx - ax), Math.abs(by - ay)) > 2 || prev.jailed[i] !== world.jailed[i];
+    if (world.jailed[i]) [bx, by] = spot[i];
+    if (prev.jailed[i] && world.jailed[i]) [ax, ay] = spot[i];
+    const f = jump ? 1 : alpha;
+    const a0 = prev.yaw[i], a1 = yaw[i];
+    out.push({ x: ax + (bx - ax) * f, y: ay + (by - ay) * f, h: a0 + Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)) * Math.min(1, f * 1.6),
+      jailed: !!world.jailed[i], carrying: !!world.carrying[i], sprint: world.sprint[i] > 0 && !world.jailed[i] });
+  }
+  return [out, count];
+}
+
+/* ---------------- Camera and projection (3D) ---------------- */
+const canvas = $("arena"), ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+const cam = { pos: [0, 30, -30], fl: 1, cx: 0, cy: 0, basis: null };
+let camPos = null, camTgt = null, orbitA = -0.5, orbitDrag = 0, zoom = 1, lastDrag = -1e9;
+function resize() {
+  DPR = Math.min(2, devicePixelRatio || 1);
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+}
+addEventListener("resize", resize);
+const wx = (x) => x - world.w / 2 + 0.5, wz = (y) => y - world.h / 2 + 0.5;
+function wantedCamera(pos) {
+  const aspect = W / Math.max(1, H), fit = Math.max(1, 1.55 / aspect) * zoom;
+  const span = Math.max(world.w, world.h * 1.5) * fit;
+  const mode = CAMS[camIdx];
+  if (mode === "overhead") return { pos: [0, span * 1.25, -span * 0.12], tgt: [0, 0, 0] };
+  if (mode === "follow") {
+    const who = human >= 0 ? human : selected, p = pos[who];
+    const tx = wx(p.x), tz = wz(p.y), back = 11 * Math.sqrt(fit), side = who < n ? -1 : 1;
+    return { pos: [tx + side * back * 0.6, 10 * Math.sqrt(fit), tz - back * 0.8], tgt: [tx, 0, tz] };
+  }
+  // how long and how wide the arena looks from this side, so the whole of it stays in the picture as it turns
+  const a = mode === "stand" ? -Math.PI / 2 : orbitA + orbitDrag, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a));
+  const deep = world.w * ca + world.h * sa, wide = world.w * sa + world.h * ca;
+  const d = 1.45 * Math.max(deep, wide * 1.45 / aspect) * zoom, el = mode === "stand" ? 0.95 : 0.88, lead = 0.1 * deep;
+  return { pos: [Math.cos(a) * d * Math.cos(el), d * Math.sin(el), Math.sin(a) * d * Math.cos(el)], tgt: [Math.cos(a) * lead, 0, Math.sin(a) * lead] };
+}
+function updateCamera(dt, pos) {
+  if (CAMS[camIdx] === "orbit" && !reduceMotion && performance.now() - lastDrag > 3000) orbitA += dt * 2 * Math.PI / 80;
+  const want = wantedCamera(pos);
+  if (!camPos || reduceMotion) { camPos = want.pos.slice(); camTgt = want.tgt.slice(); }
+  const k = 1 - Math.exp(-(CAMS[camIdx] === "follow" ? 4 : 5) * dt);
+  for (let i = 0; i < 3; i++) { camPos[i] += (want.pos[i] - camPos[i]) * k; camTgt[i] += (want.tgt[i] - camTgt[i]) * k; }
+  const f = norm(sub(camTgt, camPos)), r = norm(cross([0, 1, 0], f)), u = cross(f, r);
+  cam.basis = [r, u, f]; cam.pos = camPos;
+  cam.fl = (H * DPR / 2) / Math.tan((40 * Math.PI / 180) / 2);
+  cam.cx = W * DPR / 2; cam.cy = H * DPR * 0.5;
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** world (x across, height, z down the board) -> [sx, sy, depth] in canvas pixels */
+function proj(x, h, z) {
+  const d = [x - cam.pos[0], h - cam.pos[1], z - cam.pos[2]];
+  const [r, u, f] = cam.basis;
+  const dz = Math.max(0.05, dot(d, f));
+  return [cam.cx + dot(d, r) * cam.fl / dz, cam.cy - dot(d, u) * cam.fl / dz, dz];
+}
+const depth = (x, h, z) => dot([x - cam.pos[0], h - cam.pos[1], z - cam.pos[2]], cam.basis[2]);
+function poly(pts, fill, stroke, lw) {
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) i ? ctx.lineTo(pts[i][0], pts[i][1]) : ctx.moveTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+}
+const quad = (x0, z0, x1, z1, h = 0) => [proj(x0, h, z0), proj(x1, h, z0), proj(x1, h, z1), proj(x0, h, z1)];
+const shadeCache = new Map();
+function shade(hex, k) {
+  const key = hex + (k * 100 | 0);
+  let v = shadeCache.get(key);
+  if (!v) {
+    const m = parseInt(hex.slice(1), 16);
+    const c = [(m >> 16) & 255, (m >> 8) & 255, m & 255].map((q) => Math.max(0, Math.min(255, Math.round(q * k))));
+    v = `rgb(${c[0]},${c[1]},${c[2]})`; shadeCache.set(key, v);
+  }
+  return v;
+}
+const LIGHT = norm([-0.45, 0.8, -0.4]);
+
+/* ---------------- Drawing in 3D ---------------- */
+const WALL_H = 0.9, FLOOR = ["#dfe6f3", "#f3e0df"], FLOOR2 = ["#d5def0", "#f0d5d3"], WALL_COL = "#5b6270", WALL_TOP = "#7c8494";
+function drawFloor() {
+  const { w, h } = world, X0 = wx(0) - 0.5, Z0 = wz(0) - 0.5, half = w / 2;
+  ctx.fillStyle = "#2b2f3a"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  poly(quad(X0 - 1.2, Z0 - 1.2, X0 + w + 1.2, Z0 + h + 1.2, -0.02), "#3a3f4c");
+  // territory in bands of four columns, slightly striped
+  // (the bands are cut at the middle line: at some team sizes the halves aren't a whole number of bands)
+  for (let c = 0; c < w; c += 4) {
+    const c1 = Math.min(c + 4, w), stripe = (c / 4) % 2;
+    if (c < half) poly(quad(X0 + c, Z0, X0 + Math.min(c1, half), Z0 + h), stripe ? FLOOR[0] : FLOOR2[0]);
+    if (c1 > half) poly(quad(X0 + Math.max(c, half), Z0, X0 + c1, Z0 + h), stripe ? FLOOR[1] : FLOOR2[1]);
+  }
+  // faint grid and the middle line
+  ctx.strokeStyle = "rgba(42,40,37,0.07)"; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = 1; x < w; x++) { const a = proj(X0 + x, 0.002, Z0), b = proj(X0 + x, 0.002, Z0 + h); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+  for (let y = 1; y < h; y++) { const a = proj(X0, 0.002, Z0 + y), b = proj(X0 + w, 0.002, Z0 + y); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+  ctx.stroke();
+  const m0 = proj(X0 + half, 0.004, Z0), m1 = proj(X0 + half, 0.004, Z0 + h);
+  ctx.setLineDash([8 * DPR, 6 * DPR]); ctx.strokeStyle = "rgba(42,40,37,0.55)"; ctx.lineWidth = 2 * DPR;
+  ctx.beginPath(); ctx.moveTo(m0[0], m0[1]); ctx.lineTo(m1[0], m1[1]); ctx.stroke(); ctx.setLineDash([]);
+  // flag zones and jail floors
+  for (const t of [0, 1]) {
+    const [fx, fy] = world.keys[t][0], [jx, jy] = world.keys[t][1];
+    poly(quad(wx(fx) - 1.5, wz(fy) - 1.5, wx(fx) + 1.5, wz(fy) + 1.5, 0.006), TEAM_COL[t] + "30", TEAM_COL[t], 1.5);
+    poly(quad(wx(jx) - 1.5, wz(jy) - 1.5, wx(jx) + 1.5, wz(jy) + 1.5, 0.006), "rgba(42,40,37,0.16)");
+  }
+}
+/** wall blocks, one per cell; faces against another wall are skipped, faces turned away are culled */
+function wallItems(items) {
+  const { w, h, walls } = world;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!walls[y * w + x]) continue;
+    const cx = wx(x), cz = wz(y);
+    items.push({ d: depth(cx, WALL_H / 2, cz), draw: () => drawBlock(x, y, cx, cz) });
+  }
+}
+const FACES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+function drawBlock(x, y, cx, cz) {
+  const { w, h, walls } = world;
+  for (const [nx, nz] of FACES) {
+    const xx = x + nx, yy = y + nz;
+    if (xx >= 0 && xx < w && yy >= 0 && yy < h && walls[yy * w + xx]) continue;
+    const fx = cx + nx * 0.5, fz = cz + nz * 0.5;
+    if (nx * (cam.pos[0] - fx) + nz * (cam.pos[2] - fz) <= 0) continue;
+    const tx = nz, tz = -nx; // along the face
+    const pts = [proj(fx - tx * 0.5, 0, fz - tz * 0.5), proj(fx + tx * 0.5, 0, fz + tz * 0.5), proj(fx + tx * 0.5, WALL_H, fz + tz * 0.5), proj(fx - tx * 0.5, WALL_H, fz - tz * 0.5)];
+    const k = 0.7 + 0.3 * Math.max(0, nx * LIGHT[0] + nz * LIGHT[2]);
+    poly(pts, shade(WALL_COL, k), shade(WALL_COL, k), 1);
+  }
+  if (cam.pos[1] > WALL_H) poly(quad(cx - 0.5, cz - 0.5, cx + 0.5, cz + 0.5, WALL_H), WALL_TOP, WALL_TOP, 1);
+}
+function boxFaces(cx, cz, h0, h1, half, yw, colHex, front) {
+  const s = Math.sin(yw), c = Math.cos(yw);
+  const corner = (fx, rx, hh) => [cx + s * fx * half + c * rx * half, hh, cz + c * fx * half - s * rx * half];
+  const faces = [
+    { n: [s, 0, c], pts: [[1, -1, 0], [1, 1, 0], [1, 1, 1], [1, -1, 1]], front: true },
+    { n: [-s, 0, -c], pts: [[-1, 1, 0], [-1, -1, 0], [-1, -1, 1], [-1, 1, 1]] },
+    { n: [c, 0, -s], pts: [[1, 1, 0], [-1, 1, 0], [-1, 1, 1], [1, 1, 1]] },
+    { n: [-c, 0, s], pts: [[-1, -1, 0], [1, -1, 0], [1, -1, 1], [-1, -1, 1]] },
+    { n: [0, 1, 0], pts: [[1, -1, 1], [1, 1, 1], [-1, 1, 1], [-1, -1, 1]] },
+  ];
+  for (const f of faces) {
+    const p = f.pts.map(([fx, rx, t]) => corner(fx, rx, t ? h1 : h0));
+    const mid = [(p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2, (p[0][2] + p[2][2]) / 2];
+    if (dot(f.n, sub(cam.pos, mid)) <= 0) continue;
+    const k = 0.62 + 0.38 * Math.max(0, dot(f.n, LIGHT));
+    poly(p.map((q) => proj(q[0], q[1], q[2])), shade(colHex, k), "rgba(20,20,26,0.55)", 1);
+    if (f.front && front) front(corner);
+  }
+}
+function drawFlag3(x, z, h, col, size = 1.7) {
+  const base = proj(x, h, z), top = proj(x, h + 1.5 * size, z);
+  if (h === 0) poly(quad(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.02), "#2a2825");
+  ctx.strokeStyle = "#2a2825"; ctx.lineWidth = Math.max(2, cam.fl / base[2] / 16); ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(base[0], base[1]); ctx.lineTo(top[0], top[1]); ctx.stroke();
+  const wave = Math.sin(performance.now() / 260 + x) * 0.08;
+  poly([proj(x, h + 1.5 * size, z), proj(x + 0.75 * size, h + (1.27 + wave) * size, z + 0.18 * size), proj(x, h + 1.02 * size, z)], col, "rgba(20,20,26,0.6)", 1);
+}
+function drawPlayer(i, p) {
+  const x = wx(p.x), z = wz(p.y), t = i < n ? 0 : 1, col = TEAM_COL[t];
+  poly(quad(x - 0.42, z - 0.42, x + 0.42, z + 0.42, 0.008), "rgba(0,0,0,0.16)");
+  if (p.sprint) {
+    ctx.beginPath();
+    for (let k = 0; k <= 28; k++) { const a = k / 28 * 2 * Math.PI, q = proj(x + 0.62 * Math.cos(a), 0.02, z + 0.62 * Math.sin(a)); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }
+    ctx.strokeStyle = "rgba(255,214,90,0.95)"; ctx.lineWidth = 2.5 * DPR; ctx.stroke();
+    const bx = x - Math.sin(p.h) * 1.4, bz = z - Math.cos(p.h) * 1.4, a = proj(bx, 0.35, bz), b = proj(x, 0.35, z);
+    const g = ctx.createLinearGradient(a[0], a[1], b[0], b[1]); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(1, col + "aa");
+    ctx.strokeStyle = g; ctx.lineWidth = cam.fl / b[2] * 0.45; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  if (i === selected && showEyes) {
+    ctx.beginPath();
+    for (let k = 0; k <= 28; k++) { const a = k / 28 * 2 * Math.PI, q = proj(x + 0.72 * Math.cos(a), 0.03, z + 0.72 * Math.sin(a)); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }
+    ctx.strokeStyle = "rgba(42,40,37,0.9)"; ctx.lineWidth = 2 * DPR; ctx.stroke();
+  }
+  if (i === human) {
+    const q = proj(x, 1.45, z);
+    ctx.fillStyle = "#fdfcf9"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(q[0], q[1] + 8); ctx.lineTo(q[0] - 7, q[1] - 4); ctx.lineTo(q[0] + 7, q[1] - 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  boxFaces(x, z, 0, 0.72, 0.36, p.h, p.jailed ? JAILED_COL[t] : col, (corner) => {
+    for (const ex of [-0.42, 0.42]) {
+      const q = [corner(1.01, ex - 0.16, 0.44), corner(1.01, ex + 0.16, 0.44), corner(1.01, ex + 0.16, 0.62), corner(1.01, ex - 0.16, 0.62)];
+      poly(q.map((v) => proj(v[0], v[1], v[2])), "#16161a");
+    }
+  });
+  if (p.carrying) drawFlag3(x + 0.1, z, 0.72, TEAM_COL[1 - t], 1.0);
+}
+function drawJail(t, count) {
+  const [jx, jy] = world.keys[t][1], x = wx(jx), z = wz(jy), H2 = 1.15;
+  ctx.strokeStyle = "rgba(42,40,37,0.85)"; ctx.lineWidth = Math.max(1, 1.3 * DPR); ctx.lineCap = "butt";
+  ctx.beginPath();
+  for (let k = 0; k <= 12; k++) for (const [ax0, az0, ax1, az1] of [[-1.5, -1.5, 1.5, -1.5], [1.5, -1.5, 1.5, 1.5], [1.5, 1.5, -1.5, 1.5], [-1.5, 1.5, -1.5, -1.5]]) {
+    if (k === 12) continue;
+    const f = k / 12, px = x + ax0 + (ax1 - ax0) * f, pz = z + az0 + (az1 - az0) * f, a = proj(px, 0, pz), b = proj(px, H2, pz);
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+  }
+  ctx.stroke();
+  const rim = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]].map(([a, b]) => proj(x + a, H2, z + b));
+  poly(rim, null, TEAM_COL[t], 2.5 * DPR);
+  if (count) badge(proj(x, H2 + 0.5, z), `${count} in jail`, TEAM_COL[1 - t]);
+}
+function badge(p, text, col) {
+  ctx.font = `600 ${12 * DPR}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+  const tw = ctx.measureText(text).width + 14 * DPR, th = 20 * DPR;
+  ctx.fillStyle = col; ctx.globalAlpha = 0.92; ctx.beginPath(); ctx.roundRect(p[0] - tw / 2, p[1] - th, tw, th, th / 2); ctx.fill();
+  ctx.globalAlpha = 1; ctx.fillStyle = "#fdfcf9"; ctx.textAlign = "center"; ctx.fillText(text, p[0], p[1] - 6 * DPR); ctx.textAlign = "left";
+}
+/** the selected player's 15x15 view on the floor: hidden squares greyed */
+function drawSight3(p) {
+  const i = selected, s = i < n ? 1 : -1, x0 = world.ax[i], y0 = world.ay[i];
+  if (world.jailed[i]) return;
+  world.observe(i, selImg, extra);
+  const P = 225;
+  ctx.fillStyle = "rgba(60,56,50,0.32)";
+  for (let c = 0; c < P; c++) {
+    if (!selImg[7 * P + c]) continue;
+    const px = x0 + s * ((c % VIEW) - HALF), py = y0 + s * (Math.floor(c / VIEW) - HALF);
+    if (px < 0 || py < 0 || px >= world.w || py >= world.h || world.walls[py * world.w + px]) continue;
+    const q = quad(wx(px) - 0.5, wz(py) - 0.5, wx(px) + 0.5, wz(py) + 0.5, 0.01);
+    ctx.beginPath(); q.forEach((v, k) => (k ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]))); ctx.closePath(); ctx.fill();
+  }
+  const x0c = Math.max(0, p.x - 7), x1c = Math.min(world.w, p.x + 8), y0c = Math.max(0, p.y - 7), y1c = Math.min(world.h, p.y + 8);
+  poly(quad(wx(x0c) - 0.5, wz(y0c) - 0.5, wx(x1c) - 0.5, wz(y1c) - 0.5, 0.012), null, "rgba(42,40,37,0.75)", 1.5 * DPR);
+}
+function drawEffects3(now) {
+  effects = effects.filter((e) => now - e.t0 < 700);
+  for (const e of effects) {
+    const f = (now - e.t0) / 700, r = (e.kind === "break" ? 1.8 : 0.6) + f * 1.6;
+    ctx.beginPath();
+    for (let k = 0; k <= 32; k++) { const a = k / 32 * 2 * Math.PI, q = proj(wx(e.x) + r * Math.cos(a), 0.05, wz(e.y) + r * Math.sin(a)); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }
+    ctx.strokeStyle = e.col; ctx.globalAlpha = 1 - f; ctx.lineWidth = 3 * DPR; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+}
+function render3(pos, count, now) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawFloor();
+  if (showEyes && selected >= 0) drawSight3(pos[selected]);
+  drawEffects3(now);
+  const items = [];
+  wallItems(items);
+  for (let i = 0; i < 2 * n; i++) { const p = pos[i]; items.push({ d: depth(wx(p.x), 0.4, wz(p.y)), draw: () => drawPlayer(i, p) }); }
+  for (const t of [0, 1]) {
+    const [fx, fy] = world.keys[t][0];
+    if (world.holder[t] < 0) items.push({ d: depth(wx(fx), 0.8, wz(fy)), draw: () => drawFlag3(wx(fx), wz(fy), 0, TEAM_COL[t]) });
+    const [jx, jy] = world.keys[t][1];
+    items.push({ d: depth(wx(jx), 0.5, wz(jy)) - 1.4, draw: () => drawJail(t, count[1 - t]) });
+  }
+  items.sort((a, b) => b.d - a.d);
+  for (const it of items) it.draw();
+}
+
+/* ---------------- Drawing flat, from above (like the replays) ---------------- */
+function render2(pos, count, now) {
+  const { w, h } = world;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#2b2f3a"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const top = 70 * DPR, bottom = 80 * DPR, right = showEyes && W > 720 ? 205 * DPR : 16 * DPR;
+  const C = Math.max(4 * DPR, Math.min((canvas.width - right - 16 * DPR) / w, (canvas.height - top - bottom) / h));
+  const ox = Math.round((canvas.width - right + 16 * DPR - w * C) / 2), oy = Math.round(top + (canvas.height - top - bottom - h * C) / 2);
+  const X = (x) => ox + x * C, Y = (y) => oy + y * C;
+  ctx.fillStyle = FLOOR[0]; ctx.fillRect(X(0), Y(0), w / 2 * C, h * C);
+  ctx.fillStyle = FLOOR[1]; ctx.fillRect(X(w / 2), Y(0), w / 2 * C, h * C);
+  ctx.setLineDash([4 * DPR, 4 * DPR]); ctx.strokeStyle = "rgba(42,40,37,0.5)"; ctx.lineWidth = 1.5 * DPR;
+  ctx.beginPath(); ctx.moveTo(X(w / 2), Y(0)); ctx.lineTo(X(w / 2), Y(h)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = WALL_COL;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (world.walls[y * w + x]) ctx.fillRect(X(x), Y(y), C + 0.5, C + 0.5);
+  if (showEyes && selected >= 0 && !world.jailed[selected]) {
+    const i = selected, s = i < n ? 1 : -1, x0 = world.ax[i], y0 = world.ay[i];
+    world.observe(i, selImg, extra);
+    ctx.fillStyle = "rgba(60,56,50,0.3)";
+    for (let c = 0; c < 225; c++) {
+      if (!selImg[7 * 225 + c]) continue;
+      const px = x0 + s * ((c % VIEW) - HALF), py = y0 + s * (Math.floor(c / VIEW) - HALF);
+      if (px < 0 || py < 0 || px >= w || py >= h || world.walls[py * w + px]) continue;
+      ctx.fillRect(X(px), Y(py), C + 0.5, C + 0.5);
+    }
+    const p = pos[i];
+    const x0c = Math.max(0, p.x - 7), x1c = Math.min(w, p.x + 8), y0c = Math.max(0, p.y - 7), y1c = Math.min(h, p.y + 8);
+    ctx.strokeStyle = "rgba(42,40,37,0.8)"; ctx.lineWidth = 1.5 * DPR; ctx.strokeRect(X(x0c), Y(y0c), (x1c - x0c) * C, (y1c - y0c) * C);
+  }
+  const flag2 = (x, y, col, size) => {
+    ctx.fillStyle = "#2a2825"; ctx.fillRect(x - size * 0.05, y - size * 0.5, size * 0.1, size);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y - size * 0.5); ctx.lineTo(x + size * 0.6, y - size * 0.3); ctx.lineTo(x, y - size * 0.1); ctx.fill();
+  };
+  for (const t of [0, 1]) {
+    const [fx, fy] = world.keys[t][0], [jx, jy] = world.keys[t][1];
+    ctx.fillStyle = TEAM_COL[t] + "26"; ctx.fillRect(X(fx - 1), Y(fy - 1), 3 * C, 3 * C);
+    ctx.strokeStyle = TEAM_COL[t]; ctx.lineWidth = 2 * DPR; ctx.strokeRect(X(jx - 1) + 1, Y(jy - 1) + 1, 3 * C - 2, 3 * C - 2);
+    ctx.fillStyle = TEAM_COL[t]; ctx.font = `${Math.max(9 * DPR, C * 0.6)}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+    ctx.fillText("jail", X(jx - 1) + 2, Y(jy + 2) + Math.max(9 * DPR, C * 0.6) + 2);
+    if (world.holder[t] < 0) flag2(X(fx + 0.4), Y(fy + 0.55), TEAM_COL[t], C * 1.2);
+    if (count[1 - t]) badge([X(jx + 0.5), Y(jy - 1.2)], `${count[1 - t]} in jail`, TEAM_COL[1 - t]);
+  }
+  effects = effects.filter((e) => now - e.t0 < 700);
+  for (const e of effects) {
+    const f = (now - e.t0) / 700; ctx.globalAlpha = 1 - f; ctx.strokeStyle = e.col; ctx.lineWidth = 2.5 * DPR;
+    ctx.beginPath(); ctx.arc(X(e.x + 0.5), Y(e.y + 0.5), C * ((e.kind === "break" ? 1.8 : 0.6) + f * 1.6), 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  for (let i = 0; i < 2 * n; i++) {
+    const p = pos[i], col = TEAM_COL[i < n ? 0 : 1], cx = X(p.x + 0.5), cy = Y(p.y + 0.5);
+    if (p.sprint) {
+      const px = cx - Math.sin(p.h) * C * 1.6, py = cy - Math.cos(p.h) * C * 1.6, g = ctx.createLinearGradient(px, py, cx, cy);
+      g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(1, col);
+      ctx.strokeStyle = g; ctx.lineWidth = C * 0.5; ctx.lineCap = "round"; ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.strokeStyle = "#e0b23a"; ctx.lineWidth = 2 * DPR; ctx.beginPath(); ctx.arc(cx, cy, C * 0.62, 0, 7); ctx.stroke();
+    }
+    ctx.globalAlpha = p.jailed ? 0.55 : 1;
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, C * (p.jailed ? 0.32 : 0.42), 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(20,20,26,0.6)"; ctx.lineWidth = 1; ctx.stroke();
+    if (p.jailed) {
+      ctx.strokeStyle = "rgba(20,20,26,0.8)"; ctx.lineWidth = 1.5;
+      for (const dx of [-0.12, 0.12]) { ctx.beginPath(); ctx.moveTo(cx + dx * C, cy - C * 0.3); ctx.lineTo(cx + dx * C, cy + C * 0.3); ctx.stroke(); }
+    }
+    if (i === selected && showEyes) { ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 2 * DPR; ctx.beginPath(); ctx.arc(cx, cy, C * 0.7, 0, 7); ctx.stroke(); }
+    if (i === human) { ctx.fillStyle = "#fdfcf9"; ctx.strokeStyle = "#2a2825"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx, cy - C * 0.6); ctx.lineTo(cx - 6, cy - C * 0.6 - 10); ctx.lineTo(cx + 6, cy - C * 0.6 - 10); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+    if (p.carrying) flag2(cx + C * 0.1, cy - C * 0.35, TEAM_COL[i < n ? 1 : 0], C);
+  }
+  render2.map = { X, Y, C };
+}
+
+/* ---------------- Its eyes: the view and the move odds ---------------- */
+const vctx = $("view").getContext("2d"), mctx = $("moves").getContext("2d");
+function drawEyesPanel() {
+  if (!showEyes) return;
+  const i = selected, t = i < n ? 0 : 1;
+  $("who").textContent = i === human ? `${nameOf(i)} (you)` : nameOf(i);
+  $("who").style.color = TEAM_COL[t];
+  const S = 352 / VIEW, P = 225;
+  world.observe(i, selImg, extra);
+  vctx.fillStyle = "#fdfcf9"; vctx.fillRect(0, 0, 352, 352);
+  // drawn the way the board looks (red players see it turned round; it's turned back here)
+  for (let c = 0; c < P; c++) {
+    const r0 = Math.floor(c / VIEW), q0 = c % VIEW, r = t ? VIEW - 1 - r0 : r0, q = t ? VIEW - 1 - q0 : q0, x = q * S, y = r * S;
+    const mine = selImg[P + c] > 0;
+    vctx.fillStyle = selImg[c] ? "#5b6270" : selImg[7 * P + c] ? "#b9b4aa" : FLOOR[mine ? t : 1 - t];
+    vctx.fillRect(x, y, S + 0.5, S + 0.5);
+    if (selImg[7 * P + c]) continue;
+    const dot2 = (col, rad) => { vctx.fillStyle = col; vctx.beginPath(); vctx.arc(x + S / 2, y + S / 2, rad, 0, 7); vctx.fill(); };
+    if (selImg[6 * P + c]) { vctx.strokeStyle = "#2a2825"; vctx.lineWidth = 2; vctx.strokeRect(x + 2, y + 2, S - 4, S - 4); }
+    if (selImg[4 * P + c]) { vctx.fillStyle = TEAM_COL[t]; vctx.fillRect(x + S * 0.3, y + S * 0.15, S * 0.5, S * 0.4); vctx.fillStyle = "#2a2825"; vctx.fillRect(x + S * 0.25, y + S * 0.15, S * 0.08, S * 0.75); }
+    if (selImg[5 * P + c]) { vctx.fillStyle = TEAM_COL[1 - t]; vctx.fillRect(x + S * 0.3, y + S * 0.15, S * 0.5, S * 0.4); vctx.fillStyle = "#2a2825"; vctx.fillRect(x + S * 0.25, y + S * 0.15, S * 0.08, S * 0.75); }
+    if (selImg[3 * P + c]) dot2(TEAM_COL[1 - t], S * 0.36);
+    if (selImg[2 * P + c]) dot2(TEAM_COL[t], S * 0.36);
+  }
+  vctx.strokeStyle = "#2a2825"; vctx.lineWidth = 3; vctx.strokeRect(7 * S + 1.5, 7 * S + 1.5, S - 3, S - 3);
+  vctx.fillStyle = TEAM_COL[t]; vctx.fillRect(7 * S + 5, 7 * S + 5, S - 10, S - 10);
+  // move odds on a compass, in board directions: walking fills, sprinting rings
+  mctx.clearRect(0, 0, 352, 200);
+  const pr = i === human || world.jailed[i] ? null : probs[i], cell = 58, gx = 12, gy = 13;
+  const walk = {}, run = {};
+  for (let a = 0; a < N_ACTIONS; a++) {
+    const [dx, dy] = world.worldMove(i, a), k = `${dx},${dy}`;
+    (SPRINTING[a] ? run : walk)[k] = (SPRINTING[a] ? run : walk)[k] || 0;
+    (SPRINTING[a] ? run : walk)[k] += pr ? pr[a] : 0;
+  }
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const x = gx + (dx + 1) * cell, y = gy + (dy + 1) * cell, k = `${dx},${dy}`, pw = walk[k] || 0, ps = run[k] || 0;
+    mctx.fillStyle = "rgba(42,40,37,0.08)"; mctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+    const tot = Math.min(1, pw + ps);
+    mctx.fillStyle = TEAM_COL[t]; mctx.globalAlpha = 0.15 + 0.85 * Math.sqrt(tot) * (tot > 0.005 ? 1 : 0);
+    const r = (cell - 8) / 2 * Math.sqrt(tot);
+    mctx.beginPath(); mctx.arc(x + cell / 2, y + cell / 2, Math.max(0, r), 0, 7); mctx.fill(); mctx.globalAlpha = 1;
+    if (ps > 0.02) { mctx.strokeStyle = "#e0b23a"; mctx.lineWidth = 2 + 6 * ps; mctx.beginPath(); mctx.arc(x + cell / 2, y + cell / 2, (cell - 10) / 2, 0, 7); mctx.stroke(); }
+    if (dx || dy) {
+      mctx.fillStyle = "#4d4a45"; mctx.save(); mctx.translate(x + cell / 2 + dx * cell * 0.34, y + cell / 2 + dy * cell * 0.34); mctx.rotate(Math.atan2(dy, dx));
+      mctx.beginPath(); mctx.moveTo(5, 0); mctx.lineTo(-3, -4); mctx.lineTo(-3, 4); mctx.fill(); mctx.restore();
+    }
+  }
+  mctx.font = '22px "Helvetica Neue", Helvetica, Arial, sans-serif'; mctx.fillStyle = "#4d4a45";
+  mctx.fillText("filled: walk", 200, 70); mctx.fillStyle = "#b08a20"; mctx.fillText("ring: sprint", 200, 100);
+  mctx.fillStyle = "#4d4a45"; mctx.fillText("centre: stay", 200, 130);
+  const sp = world.sprint[i], cd = world.cooldown[i];
+  $("mstate").textContent = world.jailed[i] ? "In jail, waiting for a teammate" :
+    (world.carrying[i] ? "Carrying the flag · " : "") + (sp ? `sprinting ${(sp / TICKS_PER_SECOND).toFixed(2)} s more` : cd ? `sprint ready in ${(cd / TICKS_PER_SECOND).toFixed(1)} s` : "sprint ready");
+}
+
+/* ---------------- HUD ---------------- */
+function setStatus(t) { $("status").textContent = t; }
+function drawScore() {
+  const left = Math.max(0, Math.ceil((world.maxSteps - world.tsteps) / TICKS_PER_SECOND));
+  $("score").innerHTML = `<span class="bl">Blue ${score[0]}</span><span class="clock">${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</span><span class="rd">${score[1]} Red</span>`;
+}
+
+/* ---------------- Picking a player, and dragging the camera round ---------------- */
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => { canvas.focus(); drag = { x: e.clientX, y: e.clientY, moved: false, a: orbitDrag }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  if (Math.abs(dx) > 6 || Math.abs(e.clientY - drag.y) > 6) drag.moved = true;
+  if (drag.moved && !flat && CAMS[camIdx] === "orbit") { orbitDrag = drag.a - dx * 0.008; lastDrag = performance.now(); }
+});
+canvas.addEventListener("pointerup", (e) => {
+  const d = drag; drag = null;
+  if (!d || d.moved) return;
+  const r = canvas.getBoundingClientRect(), mx = (e.clientX - r.left) * DPR, my = (e.clientY - r.top) * DPR;
+  const [pos] = positions(1);
+  let best = -1, bd = 36 * DPR;
+  pos.forEach((p, i) => {
+    let q;
+    if (flat) { const m = render2.map; if (!m) return; q = [m.X(p.x + 0.5), m.Y(p.y + 0.5)]; }
+    else q = proj(wx(p.x), 0.4, wz(p.y));
+    const dd = Math.hypot(q[0] - mx, q[1] - my);
+    if (dd < bd) { bd = dd; best = i; }
+  });
+  if (best >= 0) {
+    selected = best;
+    if (!showEyes) { showEyes = true; $("eyesbtn").setAttribute("aria-pressed", "true"); layout(); }
+    $("hint").style.opacity = "0";
+  }
+});
+canvas.addEventListener("wheel", (e) => { if (flat) return; e.preventDefault(); zoom = Math.max(0.45, Math.min(1.8, zoom * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+
+/* ---------------- Controls and loop ---------------- */
+function layout() { $("eyes").hidden = !showEyes; $("cam").hidden = flat; }
+$("new").addEventListener("click", newMatch);
+$("teams").addEventListener("click", (e) => {
+  n = SIZES[(SIZES.indexOf(n) + 1) % SIZES.length];
+  e.currentTarget.textContent = `Teams: ${n} v ${n}`;
+  if (human >= 0) human = 0;
+  makeWorld(); newMatch();
+  setStatus(n === 8 ? "8 v 8, the size it trained at" : `${n} v ${n}: it trained at 8 v 8, so this is new to it`);
+});
+$("you").addEventListener("click", (e) => {
+  human = human >= 0 ? -1 : 0;
+  e.currentTarget.setAttribute("aria-pressed", String(human >= 0));
+  if (human >= 0) {
+    selected = 0;
+    if (!flat) { camIdx = CAMS.indexOf("follow"); $("cam").textContent = "Camera: follow"; }
+    setStatus("You're Blue 1: W/A/S/D or the arrows to move (two at once for diagonals), hold Shift to sprint");
+  } else setStatus("The brain has Blue 1 back");
+  canvas.focus();
+});
+$("dice").addEventListener("click", (e) => {
+  sampled = !sampled;
+  e.currentTarget.setAttribute("aria-pressed", String(sampled));
+  e.currentTarget.textContent = sampled ? "Brain: dice" : "Brain: sure";
+  setStatus(sampled ? "Dice: each move is rolled from the brain's odds, the way it played in training"
+                    : "Sure: each player takes the brain's top choice");
+});
+$("view2d").addEventListener("click", (e) => { flat = !flat; e.currentTarget.textContent = flat ? "View: 2D" : "View: 3D"; layout(); });
+$("cam").addEventListener("click", (e) => { camIdx = (camIdx + 1) % CAMS.length; e.currentTarget.textContent = `Camera: ${CAMS[camIdx]}`; });
+$("speed").addEventListener("click", (e) => { speedIdx = (speedIdx + 1) % SPEEDS.length; e.currentTarget.textContent = `Speed: ${SPEEDS[speedIdx]}×`; });
+$("eyesbtn").addEventListener("click", (e) => { showEyes = !showEyes; e.currentTarget.setAttribute("aria-pressed", String(showEyes)); layout(); });
+const PLAY_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && window.parent !== window) {
+    try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ }
+  }
+  if (human >= 0 && PLAY_KEYS.includes(e.code)) { keys.add(e.code); e.preventDefault(); return; }
+  if (e.target instanceof HTMLButtonElement && (e.code === "Space" || e.code === "Enter")) return;
+  const k = { KeyN: "new", KeyT: "teams", KeyP: "you", KeyB: "dice", KeyM: "view2d", KeyC: "cam", KeyF: "speed", KeyI: "eyesbtn" }[e.code];
+  if (k && !(k === "cam" && flat)) $(k).click();
+  if (e.code === "Space") { paused = !paused; setStatus(paused ? "Paused (Space)" : ""); e.preventDefault(); }
+});
+addEventListener("keyup", (e) => keys.delete(e.code));
+addEventListener("blur", () => keys.clear());
+
+const TICK = 1 / TICKS_PER_SECOND;
+let acc = 0, last = performance.now(), shownSec = -1;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!paused && now >= pauseUntil) {
+    if (roundOver) newRound();
+    acc += dt * SPEEDS[speedIdx];
+    const t0 = performance.now();
+    while (acc >= TICK) {
+      tick(); acc -= TICK;
+      if (roundOver) { acc = 0; break; }
+      if (performance.now() - t0 > 30) { acc = 0; break; } // a big game on a slow machine: let the clock slip
+    }
+  }
+  const alpha = roundOver || paused ? 1 : Math.min(1, acc / TICK);
+  const [pos, count] = positions(alpha);
+  if (flat) render2(pos, count, now);
+  else { updateCamera(dt, pos); render3(pos, count, now); }
+  const sec = Math.floor(world.tsteps / TICKS_PER_SECOND);
+  if (sec !== shownSec) { shownSec = sec; drawScore(); }
+  drawEyesPanel();
+  requestAnimationFrame(frame);
+}
+
+$("brainlabel").textContent = `Brain: ${BRAIN_LABEL}`;
+$("teams").textContent = `Teams: ${n} v ${n}`;
+if (sampled) { $("dice").setAttribute("aria-pressed", "true"); $("dice").textContent = "Brain: dice"; }
+if (flat) $("view2d").textContent = "View: 2D";
+if (CAMS.includes(params.get("cam"))) { camIdx = CAMS.indexOf(params.get("cam")); $("cam").textContent = `Camera: ${CAMS[camIdx]}`; }
+setTimeout(() => ($("hint").style.opacity = "0"), 10000);
+resize(); makeWorld(); layout(); newMatch();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 // Runs the baked brain in Node, with the same core.js as the page, the way training plays a game
-// (decisions every 5 steps, three stacked frames, a goal or 100 s ends it).
+// (decisions every 5 steps, three stacked frames, a goal or 100 s ends it). Game version 2: five
+// action branches, heel passes, sprints and team passing rules.
 // Usage: node games-src/soccer-twos/test.js public/games/soccer-twos/index.html [games]
 "use strict";
 const fs = require("fs"), path = require("path");
@@ -20,7 +21,7 @@ if (fs.existsSync(f32path)) {
   const f = new Float32Array(fs.readFileSync(f32path).buffer.slice(0));
   const q = [], s = [];
   let o = 0;
-  for (const [rows, cols] of [[512, S.IN], [512, 512], [3, 512], [3, 512], [3, 512], [2, 512]]) {
+  for (const [rows, cols] of [[512, S.IN], [512, 512], ...S.BRANCHES.map((n) => [n, 512])]) {
     q.push(f.subarray(o, o + rows * cols)); o += rows * cols;
     s.push(new Float32Array(rows).fill(1), f.subarray(o, o + rows)); o += rows;
   }
@@ -29,7 +30,7 @@ if (fs.existsSync(f32path)) {
 }
 
 const rnd = S.mulberry32(5);
-const randomAct = () => [Math.floor(rnd() * 3), Math.floor(rnd() * 3), Math.floor(rnd() * 3), Math.floor(rnd() * 2)];
+const randomAct = () => S.BRANCHES.map((n) => Math.floor(rnd() * n));
 const BRAIN = (w, i, obs) => brain(obs, null);
 const DICE = (w, i, obs) => brain(obs, rnd);
 const SCRIPT = (w, i) => w.autopilot(i);
@@ -41,20 +42,24 @@ const CHECKED = (w, i, obs) => {
   return a;
 };
 
-function series(name, blue, purple, seed) {
-  const w = new S.SoccerWorld(seed), stacks = [0, 1, 2, 3].map(() => new S.Stack());
-  let b = 0, p = 0, d = 0, t = 0, touches = 0, chips = 0;
-  for (let g = 0; g < games; g++) {
+function series(name, blue, purple, seed, k = 2, n = games) {
+  const w = new S.SoccerWorld(seed, k), stacks = w.agents.map(() => new S.Stack());
+  let b = 0, p = 0, d = 0, t = 0, heels = 0, sprints = 0, passes = 0;
+  for (let g = 0; g < n; g++) {
     const r = S.playGame(w, (ww, i, obs) => {
-      const a = (i < 2 ? blue : purple)(ww, i, obs);
-      if (a[3] === 1 && a[0] === 1) chips++;
+      const a = (i < k ? blue : purple)(ww, i, obs);
+      if (a[3] >= 2) heels++;
+      if (a[4] === 1) sprints++;
       return a;
     }, stacks);
+    passes += w.passes[0] + w.passes[1];
+    w.passes = [0, 0];
     if (r.scorer === 0) b++; else if (r.scorer === 1) p++; else d++;
     t += r.t;
   }
-  console.log(`${name.padEnd(30)} blue ${String(b).padStart(3)}  purple ${String(p).padStart(3)}  draws ${String(d).padStart(3)}  avg game ${(t / games).toFixed(1)} s`);
-  return { b, p, d, t: t / games };
+  console.log(`${name.padEnd(30)} blue ${String(b).padStart(3)}  purple ${String(p).padStart(3)}  draws ${String(d).padStart(3)}  avg game ${(t / n).toFixed(1)} s  ` +
+              `passes ${(passes / n).toFixed(1)}  heel asks ${heels}  sprint asks ${sprints}`);
+  return { b, p, d, t: t / n, heels, sprints, passes };
 }
 
 const t0 = Date.now();
@@ -63,10 +68,15 @@ const vsScriptB = series("brain (blue) vs scripted", BRAIN, SCRIPT, 2);
 const vsScriptP = series("scripted vs brain (purple)", SCRIPT, BRAIN, 3);
 const vsRandom = series("brain (blue) vs random", BRAIN, RANDOM, 4);
 const dice = series("dice brain vs dice brain", DICE, DICE, 6);
+const big = [3, 4, 5].map((k) => [k, series(`${k}v${k}: brain vs scripted`, BRAIN, SCRIPT, 10 + k, k, 4),
+                                      series(`${k}v${k}: scripted vs brain`, SCRIPT, BRAIN, 20 + k, k, 4)]);
 console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-if (ref) check(agree / asked > 0.97, `int8 picks the same four choices as float32 in ${(agree / asked * 100).toFixed(1)}% of ${asked} decisions`);
+if (ref) check(agree / asked > 0.97, `int8 picks the same five choices as float32 in ${(agree / asked * 100).toFixed(1)}% of ${asked} decisions`);
 check(vsRandom.b > games * 0.8, `beats random players (${vsRandom.b}/${games})`);
 check(self.d < games * 0.6, `brain vs itself mostly ends in goals (${games - self.d}/${games})`);
 check(vsScriptB.b + vsScriptP.p > vsScriptB.p + vsScriptP.b, `beats the scripted players overall (${vsScriptB.b + vsScriptP.p} - ${vsScriptB.p + vsScriptP.b})`);
+for (const [k, x, y] of big)
+  check(x.b + y.p >= x.p + y.b, `${k}v${k}: holds its own against the scripted players (${x.b + y.p} - ${x.p + y.b})`);
+check(dice.sprints > 0, `rolling its dice it sprints (${dice.sprints} asks over ${games} games)`);
 console.log(fail ? `${fail} FAILED` : "all passed");
 process.exit(fail ? 1 : 0);
