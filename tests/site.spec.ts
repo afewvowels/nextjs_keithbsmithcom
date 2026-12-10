@@ -637,7 +637,7 @@ test("Capture the Flag waits in the archive, and both teams take the field in th
   expect(errors).toEqual([]);
 });
 
-test("the Painter waits in the archive, and both brains paint in the screening room", async ({ page }) => {
+test("the Painter waits in the archive, and its three brains paint in the screening room", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground/archive#painter");
   await expect(panel(page).getByRole("heading", { name: "Painter", level: 2 })).toBeVisible();
@@ -645,14 +645,16 @@ test("the Painter waits in the archive, and both brains paint in the screening r
   await page.locator(".preview").click();
   await expect(page.locator(".theatre")).toHaveClass(/on/);
   const game = page.frameLocator(".theatre iframe");
-  await expect(game.getByRole("button", { name: "Brain: PyTorch" })).toBeVisible();
-  /* the PyTorch brain loads (4 MB) and paints its first strokes */
-  await expect(game.locator("figcaption").first()).toContainText(/PyTorch\s*\d+%\s*[1-9]\d* of 24 strokes/, { timeout: 30_000 });
-  await game.getByRole("button", { name: "Brain: PyTorch" }).click();
-  await expect(game.getByRole("button", { name: "Brain: ML-Agents" })).toBeVisible();
-  await game.getByRole("button", { name: "Brain: ML-Agents" }).click();
-  await expect(game.locator("#score")).toContainText("ML-Agents", { timeout: 30_000 });
-  await expect(game.locator("figcaption", { hasText: "ML-Agents" })).toContainText(/ML-Agents\s*\d+%\s*[1-9]\d* of 24 strokes/, { timeout: 30_000 });
+  await expect(game.getByRole("button", { name: "Brain: PyTorch 3" })).toBeVisible();
+  /* the newest PyTorch brain loads (4.4 MB) and paints its first strokes */
+  await expect(game.locator("figcaption").first()).toContainText(/PyTorch 3\s*\d+%\s*[1-9]\d* of 24 strokes/, { timeout: 30_000 });
+  for (const next of ["PyTorch 2", "ML-Agents", "All three"]) {
+    await game.locator("#brainbtn").click();
+    await expect(game.getByRole("button", { name: `Brain: ${next}` })).toBeVisible();
+  }
+  /* all three side by side, each painting */
+  for (const name of ["PyTorch 3", "PyTorch 2", "ML-Agents"])
+    await expect(game.locator("figcaption", { hasText: name })).toContainText(new RegExp(`${name}\\s*\\d+%\\s*[1-9]\\d* of 24 strokes`), { timeout: 30_000 });
   await game.getByRole("button", { name: "Scene: Village" }).click();
   await expect(game.getByRole("button", { name: "Scene: Blocks" })).toBeVisible();
   await page.keyboard.press("Escape");

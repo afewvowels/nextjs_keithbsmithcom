@@ -6,7 +6,8 @@
 <title>Painter</title>
 <style>
   /* Painter: a trained agent copies a generated landscape one stroke at a time. Two brains learned the same job:
-     torch-02 in plain PyTorch (torch_painter_agent) and painter-05 in Unity ML-Agents (unity_ml-agents_exhibits). */
+     torch-02 in plain PyTorch (torch_painter_agent) and painter-05 in Unity ML-Agents (unity_ml-agents_exhibits); and
+     a third, torch-03, in PyTorch on a finer brush grid, taught by the generator's own strokes. */
   :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f3a; color: var(--ink);
     font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
@@ -23,8 +24,8 @@
   figure .art { position: relative; background: var(--frame); padding: var(--mat, 10px); border-radius: 3px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.4); }
   figure canvas { display: block; background: var(--wall); }
-  figcaption { margin-top: 10px; color: var(--frame); font-size: 13px; display: flex; align-items: center; gap: 7px;
-    white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+  figcaption { margin-top: 10px; color: var(--frame); font-size: 13px; display: flex; align-items: center; gap: 3px 7px;
+    flex-wrap: wrap; justify-content: center; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
   figcaption .sw { width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(253, 252, 249, 0.8); flex: none;
     transition: transform 0.2s; background: transparent; }
   figcaption .sw.dip { transform: scale(1.45); }
@@ -55,6 +56,7 @@
   }
   @media (max-width: 720px) {
     .top { flex-direction: column; gap: 6px; }
+    #score { white-space: normal; text-align: left; }
     #status { display: block; margin: 2px 0 0; }
     .hint { display: none; }
   }
@@ -72,7 +74,7 @@
 <p class="ui hint" id="hint">Each stroke, the brain dips its brush in one of the reference's colours, then picks a shape (box, oval or peak)
   and where it goes. Nobody showed it how to paint: it learned by trying. Slide Strokes to give it more or fewer.</p>
 <nav class="ui bar" id="bar" aria-label="Exhibit controls">
-  <button id="brainbtn">Brain: PyTorch</button>
+  <button id="brainbtn">Brain: PyTorch 3</button>
   <label title="How many strokes the brain gets for a painting">Strokes <input id="budget" type="range" min="3" max="96" value="24"
     aria-label="Strokes"><output id="budgetout">24</output></label>
   <button id="lessonbtn">Scene: Village</button>
@@ -91,9 +93,10 @@ const BRAINS = %%BRAINS%%;
 const $ = (id) => document.getElementById(id);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const rand = mulberry32((Math.random() * 4294967296) >>> 0);
-const NAMES = { torch: "PyTorch", unity: "ML-Agents" };
-const MODES = [["torch"], ["unity"], ["torch", "unity"]];
-const MODE_NAMES = ["PyTorch", "ML-Agents", "Both"];
+const NAMES = { torch3: "PyTorch 3", torch: "PyTorch 2", unity: "ML-Agents" };
+const FILES = { torch3: "pytorch-3", torch: "pytorch-2", unity: "ml-agents" };
+const MODES = [["torch3"], ["torch"], ["unity"], ["torch3", "torch", "unity"]];
+const MODE_NAMES = ["PyTorch 3", "PyTorch 2", "ML-Agents", "All three"];
 const SPEEDS = [1, 2, 4, 0.5];
 const STROKE_MS = 900; // one stroke at 1x: the dip, then the box, then the paint
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -126,7 +129,7 @@ function workerMain() {
         step();
       } catch (err) { postMessage({ type: "error", msg: String(err && err.message || err) }); }
     } else if (m.type === "paint") {
-      job = { id: m.id, p: new Painting(new Int8Array(m.target), m.c, m.budget) };
+      job = { id: m.id, p: new Painting(new Int8Array(m.target), m.c, m.budget, m.cell) };
       step();
     } else if (m.type === "stop") job = null;
   };
@@ -220,24 +223,36 @@ function buildStage() {
   S.ref = { el: figureEl("The reference picture the brains are copying", "ref") };
   S.ref.canvas = S.ref.el.querySelector("canvas");
   S.ref.el.querySelector("figcaption").textContent = "Reference";
-  // one brain: painting, then the reference; both: PyTorch, reference, ML-Agents
-  const order = S.panels.length === 1 ? [S.panels[0].el, S.ref.el] : [S.panels[0].el, S.ref.el, S.panels[1].el];
+  // one brain: its painting, then the reference; all three: the reference, then each brain's painting
+  const order = S.panels.length === 1 ? [S.panels[0].el, S.ref.el] : [S.ref.el, ...S.panels.map((p) => p.el)];
   for (const e of order) stage.appendChild(e);
   layout();
 }
 function layout() {
   const top = document.querySelector(".top").getBoundingClientRect().bottom + 14;
   const bar = $("bar").getBoundingClientRect().top - 14 - ($("hint").hidden || getComputedStyle($("hint")).display === "none" ? 0 : 34);
-  const n = S.panels.length, refK = 0.42, gap = innerWidth < 720 ? 10 : 22, mat = innerWidth < 720 ? 5 : 10, capH = 34;
-  const availH = Math.max(120, bar - top - capH - 2 * mat), availW = innerWidth - 24 - (n + 1) * (2 * mat) - n * gap;
-  const h = Math.floor(Math.min(availH, availW / ((n + refK) * (W / H))));
+  const n = S.panels.length, gap = innerWidth < 720 ? 10 : 22, mat = innerWidth < 720 ? 5 : 10, capH = 34;
+  // all three on a narrow screen: two by two (the reference at full size, top left)
+  const twoByTwo = n === 3 && innerWidth < 720, refK = twoByTwo ? 1 : 0.42;
+  let h;
+  if (twoByTwo) {
+    const cellH = (bar - top - gap) / 2 - capH - 2 * mat - 30; // captions wrap to three lines
+    h = Math.floor(Math.max(80, Math.min(cellH, ((innerWidth - 24 - gap) / 2 - 2 * mat) * H / W)));
+  } else {
+    const availH = Math.max(120, bar - top - capH - 2 * mat), availW = innerWidth - 24 - (n + 1) * (2 * mat) - n * gap;
+    h = Math.floor(Math.min(availH, availW / ((n + refK) * (W / H))));
+  }
   const w = Math.round(h * W / H);
   const stage = $("stage");
   stage.style.top = `${top}px`;
+  stage.style.flexWrap = twoByTwo ? "wrap" : "nowrap";
+  const side = twoByTwo ? Math.max(0, (innerWidth - 2 * (w + 2 * mat) - gap) / 2 - 1) : 0;
+  stage.style.left = stage.style.right = `${side}px`;
+  stage.style.rowGap = `${gap}px`;
   stage.style.setProperty("--gap", `${gap}px`);
   stage.style.setProperty("--mat", `${mat}px`);
   const dpr = Math.min(2, devicePixelRatio || 1);
-  for (const p of S.panels) sizeCanvas(p.canvas, w, h, dpr);
+  for (const p of S.panels) { sizeCanvas(p.canvas, w, h, dpr); p.cap.style.maxWidth = `${w + 2 * mat}px`; }
   sizeCanvas(S.ref.canvas, Math.round(w * refK), Math.round(h * refK), dpr);
   for (const p of S.panels) { p.base = null; }
   redrawRef();
@@ -277,7 +292,8 @@ function start() {
   for (const p of S.panels) {
     Object.assign(p, { strokes: [], queue: [], cur: null, score: 0, left: S.budget, done: false, brush: -1, base: null });
     const wk = worker(p.kind);
-    wk.w.postMessage({ type: "paint", id: S.paintId, target: S.target.buffer.slice(0), c: LESSONS[S.lesson][1], budget: S.budget });
+    wk.w.postMessage({ type: "paint", id: S.paintId, target: S.target.buffer.slice(0), c: LESSONS[S.lesson][1], budget: S.budget,
+      cell: BRAINS[p.kind].cell });
   }
   refresh();
 }
@@ -370,7 +386,7 @@ function save() {
     c.toBlob((b) => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(b);
-      a.download = `painter-${S.seed.toString(36)}-${p.kind === "torch" ? "pytorch" : "ml-agents"}.png`;
+      a.download = `painter-${S.seed.toString(36)}-${FILES[p.kind]}.png`;
       setTimeout(() => { a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }, i * 400);
     }, "image/png");
   });

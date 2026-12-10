@@ -1,16 +1,20 @@
-"""Bake the Painter page and its two brains.
-Usage: python build.py <torch checkpoint .pt> <ML-Agents brain .onnx> <out dir>
+"""Bake the Painter page and its three brains.
+Usage: python build.py <torch-03 .pt> <torch-02 .pt> <ML-Agents brain .onnx> <out dir>
 
   python games-src/painter/build.py ^
+    ../torch_painter_agent/runs/torch-03/Painter-24117248.pt ^
     ../torch_painter_agent/runs/torch-02/Painter-60030976.pt ^
     ../unity_ml-agents_exhibits/results/painter-05/Painter/Painter-60000026.onnx ^
     public/games/painter
 
-Writes <out dir>/index.html (the page, with src/core.js inside) and one file per brain, fetched by the page:
-  torch-02.bin   torch_painter_agent's PainterNet, 4.0M weights as int8 (one scale per output row), ~4 MB.
-                 In testing int8 made the same choice as float32 98% of the time and painted the same score.
-  painter-05.bin Unity ML-Agents' ResNet brain, 1.45M weights as float16 (exact choices), ~2.9 MB. Loaded only
-                 when someone picks it.
+Writes <out dir>/index.html (the page, with src/core.js inside) and one file per brain, fetched by the page only
+when someone picks it:
+  torch-03.bin   torch_painter_agent's PainterNet on the 1-pixel brush grid, 4.0M weights: the four big summary
+                 layers (3.56M) as int8 (one scale per output row), the rest float16, ~4.4 MB. All int8 cost it
+                 ~0.01 at 16 strokes (96% same choices); this mix paints like float32.
+  torch-02.bin   the same network on the 2-pixel grid, 4.0M weights all int8, ~4 MB (98% same choices as
+                 float32, the same score).
+  painter-05.bin Unity ML-Agents' ResNet brain, 1.45M weights as float16 (exact choices), ~2.9 MB.
 Biases stay float32. Reading the checkpoint needs neither torch nor onnx (both are zips / protobufs; see below).
 Check it with:  node games-src/painter/test.js public/games/painter
 Needs Python 3 and NumPy.
@@ -135,7 +139,8 @@ class Packer:
         self.tensors.append(t)
 
 
-def pack_torch(pt):
+def pack_torch(pt, mixed):
+    """mixed: weights over 100k numbers (the summary layers) as int8, the rest float16; otherwise all int8."""
     ck = load_checkpoint(pt)
     net = ck["net"]
     assert "cols.first.weight" in net, "expects torch_painter_agent's PainterNet with edges in order (torch-02 on)"
@@ -143,8 +148,9 @@ def pack_torch(pt):
     for k, v in net.items():
         if k.startswith("value."):
             continue  # the value head isn't needed to paint
-        p.add(k, v, "i8" if v.ndim >= 2 else "f32")
-    info = {"step": int(ck["step"]), "lesson": int(ck["lesson"]), "run": ck["config"]["run_id"]}
+        p.add(k, v, "f32" if v.ndim < 2 else "i8" if (not mixed or v.size > 100_000) else "f16")
+    cfg = ck["config"]
+    info = {"step": int(ck["step"]), "lesson": int(ck["lesson"]), "run": cfg["run_id"], "cell": int(cfg.get("cell", 2))}
     return p, info
 
 
@@ -162,25 +168,29 @@ def pack_unity(onnx):
 
 
 def main():
-    pt, onnx, out = (pathlib.Path(a) for a in sys.argv[1:4])
+    p3, p2, onnx, out = (pathlib.Path(a) for a in sys.argv[1:5])
     out.mkdir(parents=True, exist_ok=True)
-    tp, tinfo = pack_torch(pt)
+    t3, i3 = pack_torch(p3, mixed=True)
+    t2, i2 = pack_torch(p2, mixed=False)
     up = pack_unity(onnx)
+    assert i3["cell"] == 1 and i2["cell"] == 2, "expects torch-03 (1-pixel grid) first, then torch-02 (2-pixel)"
+    steps = lambda i: f"{i['step'] / 1e6:.0f}M steps"
     brains = {
-        "torch": {"kind": "torch", "file": "torch-02.bin", "bytes": len(tp.buf), "tensors": tp.tensors,
-                  "label": f"torch-02, {tinfo['step'] / 1e6:.0f}M steps", "info": tinfo},
-        "unity": {"kind": "unity", "file": "painter-05.bin", "bytes": len(up.buf), "tensors": up.tensors,
+        "torch3": {"kind": "torch", "cell": 1, "file": "torch-03.bin", "bytes": len(t3.buf), "tensors": t3.tensors,
+                   "label": f"{i3['run']}, {steps(i3)}", "info": i3},
+        "torch": {"kind": "torch", "cell": 2, "file": "torch-02.bin", "bytes": len(t2.buf), "tensors": t2.tensors,
+                  "label": f"{i2['run']}, {steps(i2)}", "info": i2},
+        "unity": {"kind": "unity", "cell": 2, "file": "painter-05.bin", "bytes": len(up.buf), "tensors": up.tensors,
                   "label": "painter-05, 60M steps"},
     }
-    (out / "torch-02.bin").write_bytes(bytes(tp.buf))
-    (out / "painter-05.bin").write_bytes(bytes(up.buf))
+    for b, pk in ((brains["torch3"], t3), (brains["torch"], t2), (brains["unity"], up)):
+        (out / b["file"]).write_bytes(bytes(pk.buf))
+        print(out / b["file"], len(pk.buf), "bytes;", b["label"])
     core = (here / "src/core.js").read_text(encoding="utf-8")
     html = (here / "src/template.html").read_text(encoding="utf-8")
     html = html.replace("%%CORE%%", core).replace("%%BRAINS%%", json.dumps(brains))
     (out / "index.html").write_text(html, encoding="utf-8")
     print(out / "index.html", len(html.encode()), "bytes")
-    print(out / "torch-02.bin", len(tp.buf), "bytes;", brains["torch"]["label"])
-    print(out / "painter-05.bin", len(up.buf), "bytes;", brains["unity"]["label"])
 
 
 if __name__ == "__main__":

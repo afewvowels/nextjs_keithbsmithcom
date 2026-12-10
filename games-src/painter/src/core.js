@@ -5,17 +5,27 @@
 
    Canvas: 36 x 64 pixels (9:16). Everything is in palette slots (0..7), never colours; -1 is unpainted.
    u runs across (0 left .. 1 right), v down (0 top .. 1 bottom); a pixel is painted when its centre is inside
-   the shape. A stroke is two decisions: a dip (pick a paint), then a paint (pick a shape and a box on the
-   2-pixel grid of 18 columns x 32 rows). */
+   the shape. A stroke is two decisions: a dip (pick a paint), then a paint (pick a shape and a box on the brush
+   grid). The grid is 2 pixels (18 columns x 32 rows) for torch-02 and painter-05, and 1 pixel (36 x 64) for
+   torch-03 on: setGrid() switches it. Each brain paints in its own worker (or, in test.js, a Painting switches
+   to its brain's grid as it goes), so the grid is just a setting here, as in rules.set_grid. */
 "use strict";
 
-const W = 36, H = 64, PIX = W * H, K = 8, GX = 18, GY = 32;
+const W = 36, H = 64, PIX = W * H, K = 8;
 const UNPAINTED = -1, MIN_BUDGET = 3, MAX_BUDGET = 96, IDLE_COST = 0.01;
 const RECT = 0, ELLIPSE = 1, TRIANGLE = 2;
 const SKY = 0, GLOW = 1, SUN = 2, PEAKS = 3, HILLS = 4, GROUND = 5, LEAVES = 6, DARK = 7;
-const BRANCHES = [3, K, GX, GX, GY, GY];
-const BRANCH_AT = [0, 3, 11, 29, 47, 79];
-const MASK_SIZE = 111, PIC_C = 2 * K + 1, VEC_SIZE = 5 + K + K * (H + W);
+const PIC_C = 2 * K + 1, VEC_SIZE = 5 + K + K * (H + W);
+let CELL, GX, GY, BRANCHES, BRANCH_AT, MASK_SIZE;
+/** The brush grid in pixels: 2 (18 x 32 cells, 111 mask entries) or 1 (36 x 64, 211). */
+function setGrid(cell) {
+  if (cell === CELL) return;
+  CELL = cell; GX = W / cell; GY = H / cell;
+  BRANCHES = [3, K, GX, GX, GY, GY];
+  BRANCH_AT = [0, 3, 3 + K, 3 + K + GX, 3 + K + 2 * GX, 3 + K + 2 * GX + GY];
+  MASK_SIZE = 3 + K + 2 * GX + 2 * GY;
+}
+setGrid(2);
 const ASPECT = W / H;
 const LESSONS = [["Blocks", 0], ["Glow", 0.25], ["Peaks", 0.5], ["Hills", 0.75], ["Village", 1]];
 const SLOT_NAMES = ["sky", "glow", "sun", "peaks", "hills", "ground", "leaves", "dark"];
@@ -176,7 +186,7 @@ function actionMask(canvas, target, painting, brush, out = new Float32Array(MASK
   if (painting) {
     for (let i = 0; i < 3; i++) out[i] = 1;
     out[3 + brush] = 1;
-    for (let i = 11; i < MASK_SIZE; i++) out[i] = 1;
+    for (let i = BRANCH_AT[2]; i < MASK_SIZE; i++) out[i] = 1;
     return out;
   }
   const need = needed(canvas, target);
@@ -184,7 +194,7 @@ function actionMask(canvas, target, painting, brush, out = new Float32Array(MASK
   for (let k = 0; k < K; k++) any |= need[k];
   if (!any) for (let i = 0; i < PIX; i++) need[target[i]] = 1;
   for (let k = 0; k < K; k++) out[3 + k] = need[k];
-  for (const at of [0, 11, 29, 47, 79]) out[at] = 1;
+  for (const b of [0, 2, 3, 4, 5]) out[BRANCH_AT[b]] = 1;
   return out;
 }
 /** Paints a stroke into canvas in place; returns {stroke, reward, changed}. */
@@ -300,12 +310,20 @@ function argmaxMasked(l, mask, at, n, extra, rng) {
   return best;
 }
 
-/** torch_painter_agent's PainterNet (painter/model.py): box heads lined up with the grid, edges in order. */
+/** torch_painter_agent's PainterNet (painter/model.py): box heads lined up with the grid, edges in order. With a
+    `fine` layer (torch-03 on) it paints on the 1-pixel grid: a 1 x 1 conv over [the first layer's output, the grid
+    features scaled up 2x] gives full-size features for the edge heads. */
 function makeTorchBrain(L) {
-  const ch = 64;
+  const ch = 64, cell = L["fine.weight"] ? 1 : 2;
+  let fx, fg;
+  if (cell === 1) {             // split the fine conv's weights: the first 32 inputs see x, the rest the grid
+    const wf = L["fine.weight"], n = 32 + ch;
+    fx = new Float32Array(ch * 32); fg = new Float32Array(ch * ch);
+    for (let o = 0; o < ch; o++) { fx.set(wf.subarray(o * n, o * n + 32), o * 32); fg.set(wf.subarray(o * n + 32, (o + 1) * n), o * ch); }
+  }
   const conv1d = (x, Cin, len, w, b, O, k) => conv2d(x, Cin, 1, len, w, b, O, 1, k, 1, 0, (k - 1) / 2).d;
   return {
-    kind: "torch",
+    kind: "torch", cell,
     trunk(pic) {
       let x = conv2d(pic, PIC_C, H, W, L["stem.weight"], L["stem.bias"], 32, 3, 3, 1, 1);
       reluIn(x.d);
@@ -315,11 +333,21 @@ function makeTorchBrain(L) {
         const b2 = conv2d(reluIn(a.d), ch, g.H, g.W, L[r + ".b.weight"], L[r + ".b.bias"], ch, 3, 3, 1, 1);
         addIn(g.d, b2.d);
       }
-      const grid = reluIn(g.d), GH = g.H, GW = g.W; // (64, 32, 18)
+      let grid = reluIn(g.d), GH = g.H, GW = g.W; // (64, 32, 18)
       const s = conv2d(grid, ch, GH, GW, L["squeeze.weight"], L["squeeze.bias"], 32, 3, 3, 2, 1);
       const img = reluIn(gemv(L["img.weight"], L["img.bias"], reluIn(s.d), 512, 32 * 16 * 9));
+      if (cell === 1) {         // (64, 64, 36): x's part at full size + the grid's part, scaled up
+        const half = conv2d(grid, ch, GH, GW, fg, L["fine.bias"], ch, 1, 1, 1, 0).d;
+        const full = conv2d(x.d, 32, H, W, fx, new Float32Array(ch), ch, 1, 1, 1, 0).d;
+        for (let o = 0; o < ch; o++) for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+          const i = (o * H + y) * W + xx, v = full[i] + half[(o * GH + (y >> 1)) * GW + (xx >> 1)];
+          full[i] = v > 0 ? v : 0;
+        }
+        grid = full; GH = H; GW = W;
+      }
       // mean+max lines: columns (128, 18) pool over rows; rows (128, 32) pool over columns
       const colLine = new Float32Array(2 * ch * GW), rowLine = new Float32Array(2 * ch * GH);
+      // GW / GH are the brush grid's columns / rows: 18 x 32, or 36 x 64 with the fine layer
       for (let c = 0; c < ch; c++) {
         for (let xx = 0; xx < GW; xx++) {
           let sum = 0, mx = -Infinity;
@@ -332,7 +360,7 @@ function makeTorchBrain(L) {
           rowLine[c * GH + yy] = sum / GW; rowLine[(ch + c) * GH + yy] = mx;
         }
       }
-      return { img, colLine, rowLine };
+      return { img, colLine, rowLine, GW, GH };
     },
     act(tr, vec, mask, rng) {
       const v = reluIn(gemv(L["vec.weight"], L["vec.bias"], vec, 512, VEC_SIZE));
@@ -340,7 +368,7 @@ function makeTorchBrain(L) {
       h = reluIn(gemv(L["mix.2.weight"], L["mix.2.bias"], h, 512, 512));
       const a = [argmaxMasked(gemv(L["shape.weight"], L["shape.bias"], h, 3, 512), mask, 0, 3, null, rng),
         argmaxMasked(gemv(L["slot.weight"], L["slot.bias"], h, K, 512), mask, 3, K, null, rng)];
-      for (const [n, line, len, at] of [["cols", tr.colLine, GX, 11], ["rows", tr.rowLine, GY, 47]]) {
+      for (const [n, line, len, at] of [["cols", tr.colLine, tr.GW, BRANCH_AT[2]], ["rows", tr.rowLine, tr.GH, BRANCH_AT[4]]]) {
         const g = gemv(L[n + ".g.weight"], L[n + ".g.bias"], h, 2 * ch, 512);
         const x = new Float32Array(2 * ch * len);
         for (let c = 0; c < 2 * ch; c++) for (let i = 0; i < len; i++) x[c * len + i] = Math.max(0, line[c * len + i] + g[c]);
@@ -362,7 +390,7 @@ function makeTorchBrain(L) {
 /** ML-Agents' ResNet encoder (16 / 32 / 32 channels) + two dense layers of 512 + one head per branch (painter-05). */
 function makeUnityBrain(L) {
   return {
-    kind: "unity",
+    kind: "unity", cell: 2,
     trunk(pic) {
       let t = { d: pic, C: PIC_C, H, W }, ci = 0;
       const nextConv = (x, O) => { const w = L[`conv${ci}.weight`], b = L[`conv${ci}.bias`]; ci++; return conv2d(x.d, x.C, x.H, x.W, w, b, O, 3, 3, 1, 1); };
@@ -403,7 +431,9 @@ function unpackBrain(buf, manifest) {
     }
     L[t.name] = out;
   }
-  return manifest.kind === "torch" ? makeTorchBrain(L) : makeUnityBrain(L);
+  const brain = manifest.kind === "torch" ? makeTorchBrain(L) : makeUnityBrain(L);
+  setGrid(brain.cell);
+  return brain;
 }
 
 /* ---------------- a painting ---------------- */
@@ -416,16 +446,19 @@ function hashCanvas(c) {
 
 /** A painting in progress: one brain copying one target with a budget of strokes. */
 class Painting {
-  constructor(target, c, budget) {
-    this.target = target; this.c = c; this.budget = budget; this.left = budget;
+  constructor(target, c, budget, cell = 2) {
+    setGrid(cell);
+    this.cell = cell; this.target = target; this.c = c; this.budget = budget; this.left = budget;
     this.canvas = new Int8Array(PIX).fill(UNPAINTED); this.w = weights(target);
     this.brush = -1; this.strokes = []; this.score = 0;
     this.seen = new Set([hashCanvas(this.canvas)]); this.rolled = 0;
-    this._pic = new Float32Array(PIC_C * PIX); this._vec = new Float32Array(VEC_SIZE); this._mask = new Float32Array(MASK_SIZE);
+    this._pic = new Float32Array(PIC_C * PIX); this._vec = new Float32Array(VEC_SIZE);
   }
   get done() { return this.left <= 0; }
   /** The dip: returns the paint it picked. Runs the brain's trunk once for this stroke (the paint reuses it). */
   dip(brain, rng) {
+    setGrid(this.cell);
+    this._mask = new Float32Array(MASK_SIZE);
     if (!this._trunk) this._trunk = brain.trunk(picture(this.canvas, this.target, this._pic));
     const a = brain.act(this._trunk, vector(this.canvas, this.target, this.left, this.budget, this.c, false, this.brush, this._vec),
       actionMask(this.canvas, this.target, false, this.brush, this._mask), rng);
@@ -434,11 +467,13 @@ class Painting {
   }
   /** The paint, choosing only: returns the action. */
   choose(brain, rng) {
+    setGrid(this.cell);
     return brain.act(this._trunk, vector(this.canvas, this.target, this.left, this.budget, this.c, true, this.brush, this._vec),
       actionMask(this.canvas, this.target, true, this.brush, this._mask), rng);
   }
   /** The paint: applies the action (or the brain's top choice); returns {stroke, reward, action}. */
   paint(brain, a = this.choose(brain)) {
+    setGrid(this.cell);
     const r = applyStroke(this.canvas, this.target, this.w, a, this.brush);
     this.strokes.push(r.stroke);
     this.left--;
@@ -467,13 +502,14 @@ class Painting {
   }
   /** The canvas's hash if action a were painted with the current brush. */
   peek(a) {
+    setGrid(this.cell);
     const c = Int8Array.from(this.canvas), [u0, v0, u1, v1] = boxFromAction(a[2], a[3], a[4], a[5]), m = cover(a[0], u0, v0, u1, v1);
     for (let i = 0; i < PIX; i++) if (m[i]) c[i] = this.brush;
     return hashCanvas(c);
   }
 }
 
-const api = { W, H, PIX, K, GX, GY, UNPAINTED, MIN_BUDGET, MAX_BUDGET, RECT, ELLIPSE, TRIANGLE, BRANCHES, MASK_SIZE, PIC_C,
-  VEC_SIZE, LESSONS, SLOT_NAMES, mulberry32, cover, boxFromAction, scene, render, weights, score, match, picture, needed,
+const api = { W, H, PIX, K, UNPAINTED, MIN_BUDGET, MAX_BUDGET, RECT, ELLIPSE, TRIANGLE, PIC_C, VEC_SIZE, setGrid,
+  grid: () => ({ CELL, GX, GY, BRANCHES, BRANCH_AT, MASK_SIZE }), LESSONS, SLOT_NAMES, mulberry32, cover, boxFromAction, scene, render, weights, score, match, picture, needed,
   vector, actionMask, applyStroke, palette, hsv, makeTorchBrain, makeUnityBrain, unpackBrain, f16, Painting };
 if (typeof module !== "undefined") module.exports = api;
