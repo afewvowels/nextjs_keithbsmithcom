@@ -138,7 +138,8 @@ function workerMain() {
     if (!j || !brain) return;
     if (j.p.done) { postMessage({ type: "done", id: j.id }); job = null; return; }
     const r = j.p.stroke(brain, rng);
-    postMessage({ type: "stroke", id: j.id, slot: r.slot, rolled: r.rolled, stroke: r.stroke, score: j.p.score, left: j.p.left });
+    postMessage({ type: "stroke", id: j.id, slot: r.slot, rolled: r.rolled, stopped: r.stopped, stroke: r.stroke,
+      score: j.p.score, left: j.p.left, used: j.p.strokes.length });
     setTimeout(step, 0); // lets a newer painting or a stop in
   }
 }
@@ -218,7 +219,7 @@ function buildStage() {
   S.panels = kinds.map((kind) => {
     const el = figureEl(`The ${NAMES[kind]} brain's painting`);
     return { kind, el, canvas: el.querySelector("canvas"), loading: el.querySelector(".loading"), cap: el.querySelector("figcaption"),
-      strokes: [], queue: [], cur: null, score: 0, left: S.budget, done: false, brush: -1, base: null };
+      strokes: [], queue: [], cur: null, score: 0, left: S.budget, used: 0, stopped: false, done: false, brush: -1, base: null };
   });
   S.ref = { el: figureEl("The reference picture the brains are copying", "ref") };
   S.ref.canvas = S.ref.el.querySelector("canvas");
@@ -290,7 +291,7 @@ function start() {
   clearTimeout(S.autoTimer);
   S.paintId++;
   for (const p of S.panels) {
-    Object.assign(p, { strokes: [], queue: [], cur: null, score: 0, left: S.budget, done: false, brush: -1, base: null });
+    Object.assign(p, { strokes: [], queue: [], cur: null, score: 0, left: S.budget, used: 0, stopped: false, done: false, brush: -1, base: null });
     const wk = worker(p.kind);
     wk.w.postMessage({ type: "paint", id: S.paintId, target: S.target.buffer.slice(0), c: LESSONS[S.lesson][1], budget: S.budget,
       cell: BRAINS[p.kind].cell });
@@ -320,7 +321,7 @@ function tick(now) {
       const { ev, t0, dur } = p.cur, t = dur ? (now - t0) / dur : 1, st = ev.stroke;
       if (p.brush !== ev.slot || !p.shown) { p.brush = ev.slot; p.shown = true; refresh(); }
       // 0..0.3 dip; 0.3..0.5 the box; 0.5..1 the paint goes on, left to right
-      if (t >= 0.3 && t < 1) {
+      if (st && t >= 0.3 && t < 1) {
         ctx.save();
         ctx.setLineDash([Math.max(3, w / 60), Math.max(3, w / 60)]);
         ctx.lineWidth = Math.max(1, w / 220);
@@ -328,11 +329,10 @@ function tick(now) {
         ctx.strokeRect(st.u0 * w, st.v0 * h, (st.u1 - st.u0) * w, (st.v1 - st.v0) * h);
         ctx.restore();
       }
-      if (t >= 0.5) paintStroke(ctx, st, w, h, S.pal, Math.min(1, (t - 0.5) / 0.5));
+      if (st && t >= 0.5) paintStroke(ctx, st, w, h, S.pal, Math.min(1, (t - 0.5) / 0.5));
       if (t >= 1) {
-        p.strokes.push(st);
-        paintStroke(baseFor(p).getContext("2d"), st, w, h, S.pal);
-        p.score = ev.score; p.left = ev.left; p.cur = null; p.shown = false;
+        if (st) { p.strokes.push(st); paintStroke(baseFor(p).getContext("2d"), st, w, h, S.pal); }
+        p.score = ev.score; p.left = ev.left; p.used = ev.used; p.stopped = ev.stopped; p.cur = null; p.shown = false;
         refresh();
       }
     }
@@ -357,14 +357,15 @@ function refresh() {
     p.loading.hidden = !!(wk && wk.loaded);
     if (wk && wk.error) p.loading.textContent = `Couldn't load the ${name} brain (${wk.error}).`;
     else if (wk && !wk.loaded) p.loading.textContent = `Loading the ${name} brain… ${pct(wk.progress)} of ${(BRAINS[p.kind].bytes / 1e6).toFixed(1)} MB`;
-    const n = S.budget - p.left;
+    const n = p.used || 0;
     const sw = p.brush >= 0 ? `background:${css(S.pal[p.brush])}` : "";
     p.cap.innerHTML = `<span class="sw${p.cur ? " dip" : ""}" style="${sw}" title="${p.brush >= 0 ? "Paint: " + SLOT_NAMES[p.brush] : ""}"></span>` +
       `<span>${name}</span><span class="num">${pct(p.score)}</span><span class="dim">${n} of ${S.budget} strokes</span>` +
-      (p.cur && p.cur.ev.rolled ? `<span class="dim" title="Its top choice would only undo an earlier stroke, so it rolled from its own odds, as in training">· rolled the dice</span>` : "");
+      (p.stopped ? `<span class="dim" title="Its best stroke would only have made the copy worse, so it put the brush down">· brush down</span>`
+        : p.cur && p.cur.ev.rolled ? `<span class="dim" title="Its top choice would have made the copy worse or gone round in circles, so it rolled from its own odds, as in training">· rolled the dice</span>` : "");
     if (wk && !wk.loaded && !wk.error) status = `loading the ${name} brain`;
   }
-  if (!status) status = busy ? `painting stroke ${Math.min(S.budget, S.budget - busy.left + 1)} of ${S.budget}` : "finished";
+  if (!status) status = busy ? `painting stroke ${Math.min(S.budget, (busy.used || 0) + 1)} of ${S.budget}` : "finished";
   $("status").textContent = `${LESSONS[S.lesson][0]} scene · ${status}`;
   $("score").innerHTML = S.panels.length === 1
     ? `Likeness <b>${pct(S.panels[0].score)}</b>`

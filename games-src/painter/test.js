@@ -33,23 +33,25 @@ for (const [kind, states] of [["torch", fx.states], ["unity", fx.states], ["torc
   check(same / states.length >= 0.97, `${kind}: the same choices as the reference network in ${same}/${states.length} states`);
 }
 
-// 2. paintings: top choices except where they'd loop (Painting.stroke)
-const BUDGETS = [4, 8, 16, 32];
-const res = {}, repeats = {};
+// 2. paintings the way the page paints them (Painting.stroke): top choices, a roll from the brain's odds when the top
+//    choice would make the copy worse or go round in circles, and the brush put down when no roll helps either
+const BUDGETS = [4, 8, 16, 32, 48];
+const res = {}, repeats = {}, worse = {}, used = {};
 for (const [lesson, c] of [["Peaks", 0.5], ["Village", 1]]) {
   for (const kind of Object.keys(brains)) {
     const br = brains[kind], rng = C.mulberry32(17), sums = BUDGETS.map(() => 0);
     let ms = 0, strokes = 0;
-    repeats[kind] = repeats[kind] || 0;
+    repeats[kind] = repeats[kind] || 0; worse[kind] = worse[kind] || 0; used[kind] = used[kind] || [];
     for (let i = 0; i < n; i++) {
       const target = C.render(C.scene(c, rng));
       BUDGETS.forEach((b, j) => {
         const p = new C.Painting(target, c, b, br.cell), t0 = Date.now(), dice = C.mulberry32(i * 31 + j);
         while (!p.done) {
-          const before = p.seen.size;
-          p.stroke(br, dice);
-          if (p.seen.size === before) repeats[kind]++;
+          const before = p.seen.size, s0 = p.score, r = p.stroke(br, dice);
+          if (!r.stopped && p.seen.size === before) repeats[kind]++;
+          if (p.score < s0 - 1e-9) worse[kind]++;
         }
+        if (lesson === "Village" && b === 48) used[kind].push(p.strokes.length);
         ms += Date.now() - t0; strokes += b;
         sums[j] += p.score;
       });
@@ -68,7 +70,12 @@ check(res.Villagetorch3[3] > res.Villagetorch[3], "torch-03 beats torch-02 at 32
 // a top choice that would bring the canvas back to an earlier one loops forever; stroke() rolls from the odds instead
 // (it can still happen now and then when every roll leads back, e.g. a simple scene with nothing new left to try)
 const total = 2 * n * BUDGETS.reduce((a, b) => a + b, 0), rep = Object.values(repeats).reduce((a, b) => a + b, 0);
-check(rep < 0.01 * total * Object.keys(brains).length,
-  `paintings don't go round in circles (${Object.entries(repeats).map(([k, v]) => `${k} ${v}`).join(", ")} of ${total} strokes each back to an earlier canvas)`);
+check(rep === 0, `paintings don't go round in circles (${Object.entries(repeats).map(([k, v]) => `${k} ${v}`).join(", ")} strokes back to an earlier canvas)`);
+check(Object.values(worse).every((v) => v === 0), `no stroke makes the copy worse (${Object.entries(worse).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+console.log("strokes used of 48 on Village (the rest after the brush goes down): " +
+  Object.entries(used).map(([k, v]) => `${k} ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}`).join(", "));
+// no stroke can make a copy worse (checked above); a bigger budget is a different painting, planned differently, so
+// this only catches a real slide (the squiggles of long budgets before the brush went down cost torch-03 0.04)
+check(res.Villagetorch3[4] >= res.Villagetorch3[3] - 0.015, `torch-03 holds up with more strokes (32: ${res.Villagetorch3[3].toFixed(3)}, 48: ${res.Villagetorch3[4].toFixed(3)})`);
 console.log(fail ? `${fail} FAILED` : "all passed");
 process.exit(fail ? 1 : 0);

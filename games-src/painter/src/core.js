@@ -303,8 +303,7 @@ function argmaxMasked(l, mask, at, n, extra, rng) {
   if (!rng) return best;
   let z = 0;
   const p = new Float64Array(n);
-  const T = rng.T || 1; // above 1 spreads the odds
-  for (let i = 0; i < n; i++) if (ok[i]) z += (p[i] = Math.exp((l[i] - bv) / T));
+  for (let i = 0; i < n; i++) if (ok[i]) z += (p[i] = Math.exp(l[i] - bv));
   let r = rng() * z;
   for (let i = 0; i < n; i++) if (ok[i] && (r -= p[i]) <= 0) return i;
   return best;
@@ -451,7 +450,7 @@ class Painting {
     this.cell = cell; this.target = target; this.c = c; this.budget = budget; this.left = budget;
     this.canvas = new Int8Array(PIX).fill(UNPAINTED); this.w = weights(target);
     this.brush = -1; this.strokes = []; this.score = 0;
-    this.seen = new Set([hashCanvas(this.canvas)]); this.rolled = 0;
+    this.seen = new Set([hashCanvas(this.canvas)]); this.rolled = 0; this.stopped = false;
     this._pic = new Float32Array(PIC_C * PIX); this._vec = new Float32Array(VEC_SIZE);
   }
   get done() { return this.left <= 0; }
@@ -482,23 +481,41 @@ class Painting {
     this._trunk = null;
     return { ...r, action: a };
   }
-  /** A whole stroke the way the page paints: the brain's top choices, unless they'd bring the canvas back to one it
-      has already painted (the top choice can't change, so it would loop forever). Then it rolls from its own odds,
-      as it did in training, up to 16 times (spreading the odds a little more each time) for a stroke that leads somewhere new. Returns {slot, rolled, ...paint}. */
+  /** A whole stroke the way the page paints. The brain's top choice, unless that stroke would make the copy worse,
+      change nothing, or bring the canvas back to one it has already painted (a top choice can't change, so it would
+      go round in circles). Then it rolls from its own odds, as in training, up to 16 times, for a stroke that leads
+      somewhere new without making the copy worse; if none does, it puts the brush down and the painting is
+      finished, whatever strokes are left. Late in a long painting the brains have nothing left they know how to
+      improve, but they were trained to spend every stroke, so they'd fill the rest with tiny marks that undo each
+      other. Returns {slot, rolled, stopped, ...paint}; stopped strokes have stroke null. */
   stroke(brain, rng) {
-    const brush0 = this.brush;
+    const brush0 = this.brush, here = hashCanvas(this.canvas);
+    const bad = (a) => { const h = this.peek(a); return h === here || this.seen.has(h) || this.gain(a) < 0; };
     let slot = this.dip(brain), a = this.choose(brain), rolled = false;
-    if (this.seen.has(this.peek(a))) {
-      for (let k = 0; k < 16; k++) {
-        rng.T = 1 + 0.25 * k; // each retry a little more adventurous
+    if (bad(a)) {
+      let ok = false;
+      for (let k = 0; k < 16 && !ok; k++) {
         this.brush = brush0;
         slot = this.dip(brain, rng); a = this.choose(brain, rng); rolled = true;
-        if (!this.seen.has(this.peek(a))) break;
+        ok = !bad(a);
       }
-      rng.T = 1;
+      if (!ok) {
+        this.brush = brush0; this.left = 0; this._trunk = null; this.stopped = true;
+        return { slot, rolled, stopped: true, stroke: null, reward: 0, changed: false, action: a };
+      }
       this.rolled++;
     }
-    return { slot, rolled, ...this.paint(brain, a) };
+    return { slot, rolled, stopped: false, ...this.paint(brain, a) };
+  }
+  /** How much the score would change if action a were painted with the current brush. */
+  gain(a) {
+    const [u0, v0, u1, v1] = boxFromAction(a[2], a[3], a[4], a[5]), m = cover(a[0], u0, v0, u1, v1);
+    let d = 0;
+    for (let i = 0; i < PIX; i++) if (m[i]) {
+      const was = this.canvas[i] === this.target[i], now = this.brush === this.target[i];
+      if (was !== now) d += now ? this.w[i] : -this.w[i];
+    }
+    return d;
   }
   /** The canvas's hash if action a were painted with the current brush. */
   peek(a) {
