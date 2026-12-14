@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sail sandbox</title>
+<meta name="claude:search" content="A 3D sailing simulator: a small dinghy sails across a block of live ocean standing on a plinth, in the style of a museum exhibit. Steer with rudder, sheet, centerboard and crew hiking while gusty, shifting wind and waves push the boat around; the boat leaves a rippling wake. Sliders set wind, shifts, gusts, wave height and the boat's evolvable design; free-roam targets, an upwind/downwind buoy race and a live polar chart.">
+<!--
+  Sail sandbox: the boat an evolution run will learn to sail, on a block of sea cut from the open ocean (WebGL2).
+  The block is a 24 m window that travels with the boat. The swell the physics feels is drawn as the
+  block's surface, with visual chop on top and a wave-equation ripple grid that carries the boat's wake.
+  Water shading follows Swell (Fresnel sky, sub-surface glow, whitecaps, cut faces, caustic floor).
+  Physics, observations and the NEAT brain live in sailcore.js, shared with the Python training code
+  (github: jax_neat_sailboat_evolution) and checked against it by the parity tests.
+  champions.json holds evolved skippers (export_web.py); without it the AI skipper is simply unavailable.
+  Hand-written, no build step. Escape posts "museum:close".
+-->
+<style>
+/* VOICE: a museum exhibit you can play: quiet room, live sea, a few precise instruments
+   IDEA: Swell's block of sea on its plinth, now with a dinghy sailing through it
+   PICTURE: the full-screen 3D sea block, boat in the middle, wake trailing off the cut edge
+   COLOUR and TYPE: gallery dark #0b0a0a, paper #e9e2d6, sea teal accent; TeX Gyre Heros / Helvetica
+   LAYOUT: title top left, instruments bottom left, knobs top right (drawer on phones), touch pad on touch screens */
+  html, body { margin: 0; height: 100%; background: #0b0a0a; overflow: hidden; }
+  body { font-family: "TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #e9e2d6;
+         -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  .hud { position: fixed; pointer-events: none; }
+  .title { top: 18px; left: 22px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #8a857b; }
+  .title b { color: #e9e2d6; font-weight: 700; }
+  #compass { top: 42px; left: 16px; width: 104px; height: 118px; }
+  .caption { left: 22px; bottom: 20px; max-width: min(46vw, 420px); }
+  .caption h1 { margin: 0 0 2px; font-size: clamp(26px, 4vw, 40px); font-weight: 700; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+  .caption h1 small { font-size: .45em; font-weight: 400; color: #a19b90; margin-left: 4px; }
+  .caption p { margin: 0; font-size: clamp(12px, 1.5vw, 15px); color: #a19b90; }
+  .bars { display: grid; grid-template-columns: auto 96px; justify-content: start; gap: 4px 10px; align-items: center; font-size: 11px; color: #8a857b; margin-top: 10px; }
+  .bars i { display: block; height: 5px; border-radius: 3px; background: rgba(233,226,214,.14); position: relative; overflow: hidden; }
+  .bars i b { position: absolute; top: 0; bottom: 0; background: #3c9aa3; border-radius: 3px; }
+  .race { left: 50%; top: 18px; transform: translateX(-50%); font-size: 14px; color: #e9e2d6; background: rgba(11,10,10,.55);
+          border: 1px solid rgba(233,226,214,.14); border-radius: 999px; padding: 6px 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .race:empty { display: none; }
+  .toast { left: 50%; top: 38%; transform: translate(-50%,-50%); font-size: clamp(20px, 3vw, 28px); font-weight: 700; opacity: 0; transition: opacity .35s; text-align: center; text-shadow: 0 2px 12px #000; }
+  .toast.on { opacity: 1; }
+  .lbl { position: fixed; transform: translate(-50%, -100%); font-size: 12px; color: #e9e2d6; white-space: nowrap; pointer-events: none;
+         background: rgba(11,10,10,.6); padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(233,226,214,.18); }
+  .knobs { position: fixed; top: 14px; right: 14px; width: 252px; max-height: calc(100% - 28px); overflow-y: auto; display: grid; gap: 6px 10px;
+           grid-template-columns: auto minmax(0,1fr) auto; align-items: center; font-size: 12px; color: #a19b90; background: rgba(11,10,10,.6);
+           padding: 10px 12px 12px; border: 1px solid rgba(233,226,214,.14); border-radius: 10px; scrollbar-width: thin; }
+  .knobs h2 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #6e6a62; font-weight: 700; }
+  .knobs h2:first-child { margin-top: 0; }
+  .knobs input[type=range] { width: 100%; accent-color: #3c9aa3; margin: 0; }
+  .knobs output { color: #e9e2d6; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; min-width: 44px; }
+  .knobs details { grid-column: 1 / -1; display: grid; }
+  .knobs summary { cursor: pointer; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #6e6a62; font-weight: 700; margin-top: 6px; }
+  .knobs details > div { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 6px 10px; align-items: center; margin-top: 6px; }
+  .btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+  .btns button, .btns select { flex: 1 1 auto; font: inherit; font-size: 12px; color: #e9e2d6; background: transparent; border: 1.5px solid rgba(233,226,214,.25);
+                 border-radius: 999px; padding: 5px 10px; cursor: pointer; }
+  .btns select option { background: #0b0a0a; }
+  .btns button:hover { border-color: #e9e2d6; }
+  .btns button[aria-pressed="true"] { border-color: #3c9aa3; background: rgba(60,154,163,.18); }
+  .btns button i { font-style: normal; color: #8a857b; font-size: 11px; margin-right: 5px; }
+  .wind { grid-column: 1 / -1; display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 10px; align-items: center; }
+  #dial { width: 84px; height: 84px; touch-action: none; cursor: grab; border-radius: 50%; }
+  .wind p { margin: 0; line-height: 1.4; }
+  .wind p b { color: #e9e2d6; font-weight: 400; }
+  .chk { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .chk input { accent-color: #3c9aa3; margin: 0; }
+  #polar { grid-column: 1 / -1; width: 100%; height: 150px; display: block; }
+  .gen { grid-column: 2 / -1; font: inherit; font-size: 12px; color: #e9e2d6; background: #0b0a0a; border: 1.5px solid rgba(233,226,214,.25); border-radius: 999px; padding: 4px 8px; }
+  .gen:disabled { opacity: .5; }
+  .note { grid-column: 1 / -1; margin: 0; font-size: 11px; color: #6e6a62; }
+  :focus-visible { outline: 2px solid #3c9aa3; outline-offset: 2px; }
+  .hint { right: 22px; bottom: 22px; font-size: 12px; color: #6e6a62; text-align: right; line-height: 1.6; }
+  .pad { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: none; gap: 8px; }
+  .pad div { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; color: #8a857b; }
+  .pad span { display: flex; gap: 4px; }
+  .pad button { width: 46px; height: 46px; border-radius: 10px; border: 1.5px solid rgba(233,226,214,.25); background: rgba(11,10,10,.6); color: #e9e2d6; font-size: 18px; touch-action: none; }
+  .pad button:active { background: rgba(60,154,163,.4); }
+  #b-knobs { display: none; position: fixed; top: 12px; right: 12px; font: inherit; font-size: 12px; color: #e9e2d6; background: rgba(11,10,10,.6);
+             border: 1.5px solid rgba(233,226,214,.25); border-radius: 999px; padding: 6px 14px; z-index: 2; }
+  @media (pointer: coarse) { .pad { display: flex; } .hint { display: none; } .caption { bottom: 96px; } }
+  @media (max-width: 700px) {
+    #b-knobs { display: block; }
+    .knobs { display: none; top: 48px; left: 10px; right: 10px; width: auto; max-height: calc(100% - 170px); }
+    .knobs.open { display: grid; }
+    .bars { display: none; }
+    .caption { max-width: none; right: 22px; }
+    #compass { display: none; }
+  }
+  .fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 2em; color: #8a857b; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="A small sailboat on a block of open sea standing on a plinth. Drag to turn the block, click the water to set a target."></canvas>
+<div class="hud title"><b>Sailboat</b> · evolved skippers, live</div>
+<canvas id="compass" class="hud" aria-hidden="true"></canvas>
+<div class="hud caption">
+  <h1 id="spd">0.0<small>kn</small></h1>
+  <p id="pos">Beam reach</p>
+  <p id="heel">Heel 0°</p>
+  <div class="bars">
+    <span>Helm</span><i><b id="c-rud"></b></i>
+    <span>Sheet eased</span><i><b id="c-sht"></b></i>
+    <span>Board down</span><i><b id="c-brd"></b></i>
+    <span>Crew to windward</span><i><b id="c-crw"></b></i>
+  </div>
+</div>
+<div class="hud race" id="race"></div>
+<div class="hud toast" id="toast"></div>
+<div id="labels"></div>
+
+<button id="b-knobs" type="button" aria-expanded="false" aria-controls="knobs">Controls</button>
+<div class="knobs" id="knobs" role="group" aria-label="Sandbox controls">
+  <h2>Skipper</h2>
+  <div class="btns"><button id="k-you" type="button" aria-pressed="true">You</button><button id="k-ai" type="button" aria-pressed="false">Evolved AI</button></div>
+  <label for="k-gen">Generation</label><select id="k-gen" class="gen" aria-label="Which generation's champion sails" disabled><option>None yet</option></select><span></span>
+  <p class="note" id="ainote">No evolved skippers loaded yet. Once a training run is exported, pick a generation and watch it sail.</p>
+
+  <h2>Course</h2>
+  <div class="btns"><button id="m-free" type="button" aria-pressed="true">Free roam</button><button id="m-race" type="button" aria-pressed="false">Buoy race</button></div>
+  <p class="note" id="modenote">Click the water to drop a target, or just sail.</p>
+
+  <h2>Wind &amp; sea</h2>
+  <div class="wind">
+    <svg id="dial" viewBox="-60 -60 120 120" role="slider" tabindex="0" aria-label="Wind direction (blowing from)" aria-valuemin="0" aria-valuemax="359" aria-valuenow="30"></svg>
+    <p>From <b id="o-dir"></b><br><span style="color:#6e6a62">Drag the dial to swing the wind</span></p>
+  </div>
+  <label for="w-spd">Wind</label><input id="w-spd" type="range" min="1" max="14" step="0.5" value="5.5"><output id="o-spd"></output>
+  <label for="w-shf">Shifts</label><input id="w-shf" type="range" min="0" max="90" step="1" value="25"><output id="o-shf"></output>
+  <label for="w-gst">Gusts</label><input id="w-gst" type="range" min="0" max="100" step="1" value="35"><output id="o-gst"></output>
+  <label for="w-wav">Waves</label><input id="w-wav" type="range" min="0" max="1.5" step="0.05" value="0.4"><output id="o-wav"></output>
+  <label for="w-sun">Sun</label><input id="w-sun" type="range" min="0.08" max="1" step="0.01" value="0.62"><output id="o-sun"></output>
+
+  <details>
+    <summary>Boat genes</summary>
+    <div>
+      <label for="g-sail">Sail</label><input id="g-sail" type="range" min="4" max="12" step="0.1" value="7"><output id="o-sail"></output>
+      <label for="g-len">Length</label><input id="g-len" type="range" min="3" max="6" step="0.1" value="4.2"><output id="o-len"></output>
+      <label for="g-brd">Board</label><input id="g-brd" type="range" min="0.4" max="1.6" step="0.05" value="1"><output id="o-brd"></output>
+      <label for="g-bm">Beam</label><input id="g-bm" type="range" min="1.1" max="2.2" step="0.05" value="1.6"><output id="o-bm"></output>
+      <p class="note">The numbers evolution will get to tune.</p>
+    </div>
+  </details>
+  <details>
+    <summary>Your polar</summary>
+    <div>
+      <canvas id="polar" aria-label="Polar chart of best speed at each angle to the wind"></canvas>
+      <p class="note">Best speed, as a multiple of wind speed, at each angle off the wind.</p>
+    </div>
+  </details>
+
+  <h2>Sim</h2>
+  <label class="chk"><input type="checkbox" id="autocrew" checked> Auto crew (hikes for you)</label>
+  <div class="btns">
+    <button id="b-pause" type="button"><i>Space</i>Pause</button>
+    <select id="b-ts" aria-label="Simulation speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+    <button id="b-chase" type="button" aria-pressed="false"><i>V</i>Chase cam</button>
+    <button id="b-reset" type="button">Reset boat</button>
+    <button id="b-seed" type="button">New wind</button>
+    <button id="b-clr" type="button">Clear polar</button>
+  </div>
+</div>
+
+<div class="pad" aria-label="Touch controls">
+  <div><span><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></span>Helm</div>
+  <div><span><button data-k="in" aria-label="Sheet in">−</button><button data-k="out" aria-label="Ease sheet">+</button></span>Sheet</div>
+  <div><span><button data-k="up" aria-label="Raise board">▲</button><button data-k="down" aria-label="Lower board">▼</button></span>Board</div>
+  <div><span><button data-k="port" aria-label="Crew to port">⇠</button><button data-k="stbd" aria-label="Crew to starboard">⇢</button></span>Crew</div>
+</div>
+<div class="hud hint">← → helm · ↑ ↓ sheet in / ease · R F board · Q E crew<br>drag to turn the block · wheel to zoom · click the water for a target</div>
+<div class="fail" id="fail">This piece needs WebGL 2.</div>
+
+<script src="sailcore.js"></script>
+<script>
+"use strict";
+(() => {
+const { TAU, G, DT, KN, DECIDE, wrap, clamp, deg, rad, boatParams, makeEnv, envDirs, windAt, waveAt, newBoat, step, observe, actToCtl, makeNet } = window.SailCore;
+const $ = (id) => document.getElementById(id);
+
+/* ================= APP STATE ================= */
+const genes = { sail: 7, length: 4.2, board: 1, beam: 1.6 };
+let P = boatParams(genes), env = makeEnv(7); envDirs(env);
+let sim = newBoat(env.dirTo + Math.PI / 2);
+const ctl = { rud: 0, sheet: 0.45, board: 1, crew: 0 };
+const keys = {};
+let R = { x: 0, y: 0, hd: 0, phi: 0, t: 0 };
+let skipper = "you", brain = null, champs = [], decideK = 0;
+let paused = false, tscale = 1, mode = "free", target = null, reached = 0, race = null, spdS = 0, crewI = 0, chase = false, sunEl = 0.62;
+let polar = new Array(37).fill(0);
+let best = null; try { best = JSON.parse(localStorage.getItem("sailsandbox.best60")); } catch (e) {}
+
+function human(dt) {
+  const tr = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  ctl.rud += clamp(tr - ctl.rud, -3 * dt, 3 * dt);
+  if (keys.in) ctl.sheet = clamp(ctl.sheet - 0.5 * dt, 0, 1);
+  if (keys.out) ctl.sheet = clamp(ctl.sheet + 0.5 * dt, 0, 1);
+  if (keys.up) ctl.board = clamp(ctl.board - dt, 0, 1);
+  if (keys.down) ctl.board = clamp(ctl.board + dt, 0, 1);
+  if ($("autocrew").checked) { crewI = clamp(crewI + 2 * sim.phi * dt, -1, 1); if (sim.cap) crewI = 0; ctl.crew = clamp(crewI + 1.5 * sim.phi + 0.3 * sim.phid, -1, 1); }
+  else { if (keys.port) ctl.crew = clamp(ctl.crew + 1.5 * dt, -1, 1); if (keys.stbd) ctl.crew = clamp(ctl.crew - 1.5 * dt, -1, 1); }
+}
+function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove("on"), 1700); }
+function fmtT(t) { const m = Math.floor(t / 60), s = (t % 60).toFixed(1); return m + ":" + (s < 10 ? "0" : "") + s; }
+function post() {
+  const spd = Math.hypot(sim.u, sim.v); spdS += (spd - spdS) * 0.02;
+  if (!sim.cap && Math.abs(sim.phid) < 0.4 && sim.tws > 0.5) {
+    const twa = Math.abs(wrap(sim.hd - (sim.twd + Math.PI))), b = Math.round(deg(twa) / 5);
+    polar[b] = Math.max(polar[b], spdS / sim.tws);
+  }
+  if (mode === "free" && target && Math.hypot(target.x - sim.x, target.y - sim.y) < 6) { reached++; target = null; toast("Target reached (" + reached + ")"); }
+  if (mode === "race" && race && !race.done) {
+    const mk = race.marks[race.legs[race.leg]];
+    if (Math.hypot(mk.x - sim.x, mk.y - sim.y) < RACE_ROUND) {
+      race.leg++;
+      if (race.leg >= race.legs.length) {
+        race.done = true; race.time = sim.t - race.t0;
+        if (!best || race.time < best) { best = race.time; try { localStorage.setItem("sailsandbox.best60", JSON.stringify(best)); } catch (e) {} toast("Finished " + fmtT(race.time) + " · new best"); }
+        else toast("Finished " + fmtT(race.time));
+      } else toast(race.legs[race.leg] === 0 ? "Rounded. Beat back upwind" : "Rounded. Run downwind");
+    }
+  }
+}
+const RACE_LEG = 60, RACE_ROUND = 8;    // metres: windward mark distance, and how close counts as rounding it
+function startRace() {
+  const from = env.dirTo + Math.PI, d = RACE_LEG;
+  race = { marks: [{ x: sim.x + Math.cos(from) * d, y: sim.y + Math.sin(from) * d, n: "Windward" }, { x: sim.x, y: sim.y, n: "Leeward" }], legs: [0, 1, 0, 1], leg: 0, t0: sim.t, done: false };
+}
+const legNames = ["Beat to the windward mark", "Run to the leeward mark", "Beat to the windward mark", "Run to the finish"];
+
+/* ---------- the evolved skipper: decides 10 times a second, exactly as in training ---------- */
+function aiDecide() {
+  if (mode === "free" && !target) {   // in free roam the AI picks its own targets
+    const a = Math.random() * TAU, d = 60 + Math.random() * 60;
+    target = { x: sim.x + Math.cos(a) * d, y: sim.y + Math.sin(a) * d };
+  }
+  if (decideK++ % DECIDE) return;
+  const m = curTarget() || { x: sim.x + Math.cos(sim.hd) * 100, y: sim.y + Math.sin(sim.hd) * 100 };
+  Object.assign(ctl, actToCtl(brain(observe(sim, m))));
+}
+function setSkipper(k) {
+  skipper = k && champs.length ? k : "you";
+  $("k-you").setAttribute("aria-pressed", skipper === "you"); $("k-ai").setAttribute("aria-pressed", skipper === "ai");
+  decideK = 0; if (brain && brain.reset) brain.reset();
+}
+function pickGen(i) {
+  const c = champs[i]; if (!c) return;
+  brain = makeNet(c.net); decideK = 0;
+  const net = c.net, hid = Math.max(0, Object.keys(net.nodes).length - net.outputs.length);
+  const mem = net.conns.filter((x) => x.length > 3 && x[3]).length, links = net.conns.length - mem;
+  const from = c.run ? " (" + c.run + " gen " + c.run_generation + ")" : "";
+  $("ainote").textContent = "Generation " + c.generation + from + ": score " + c.fitness + ", " + hid + " hidden neuron" + (hid === 1 ? "" : "s") + ", " + links + " connections" + (mem ? ", " + mem + " memory link" + (mem === 1 ? "" : "s") : "") + ".";
+}
+fetch("champions.json").then((r) => r.ok ? r.json() : null).then((d) => {
+  champs = (d && d.champions) || [];
+  if (!champs.length) return;
+  const sel = $("k-gen");
+  sel.innerHTML = champs.map((c, i) => `<option value="${i}">Gen ${Number(c.generation)} · ${Number(c.fitness).toFixed(0)}</option>`).join("");
+  sel.disabled = false; sel.value = String(champs.length - 1); pickGen(champs.length - 1);
+  if (!/[?&]skipper=you/.test(location.search)) setSkipper("ai");   // open with the best skipper sailing (?skipper=you to start at the helm)
+}).catch(() => {});
+
+/* ================= GL ================= */
+const cv = $("gl");
+const gl = cv.getContext("webgl2", { antialias: true });
+const fail = (m) => { const f = $("fail"); f.textContent = m; f.style.display = "grid"; };
+if (!gl) return fail("This piece needs WebGL 2.");
+
+const N = 128, S = N + 1, CELL = 2 / N, HALF = 12, CM = CELL * HALF, VS = 1.4, DEPTH = 1.15, PLINTH = -DEPTH - 0.2;
+const idx = (i, j) => j * S + i;
+let h = new Float32Array(S * S), v = new Float32Array(S * S);
+const Hs = new Float32Array(S * S);
+const damp = new Float32Array(S * S);
+for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+  const e = Math.min(i, j, N - i, N - j);
+  damp[idx(i, j)] = e < 10 ? 0.993 - 0.06 * (1 - e / 10) ** 2 : 0.993;
+}
+function drop(x, z, r, a) {
+  const ci = (x + 1) / 2 * N, cj = (z + 1) / 2 * N, rr = r / 2 * N;
+  for (let j = Math.max(0, Math.floor(cj - rr)); j <= Math.min(N, Math.ceil(cj + rr)); j++)
+    for (let i = Math.max(0, Math.floor(ci - rr)); i <= Math.min(N, Math.ceil(ci + rr)); i++) {
+      const d = Math.hypot(i - ci, j - cj) / rr;
+      if (d < 1) h[idx(i, j)] -= a * 0.5 * (1 + Math.cos(Math.PI * d));
+    }
+}
+function ripple() {
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const k = idx(i, j), c = h[k];
+    const l = i > 0 ? h[k - 1] : c, r = i < N ? h[k + 1] : c, u = j > 0 ? h[k - S] : c, d = j < N ? h[k + S] : c;
+    v[k] = (v[k] + ((l + r + u + d) * 0.25 - c) * 0.45) * damp[k];
+  }
+  for (let k = 0; k < h.length; k++) { if (damp[k] < 0.993) h[k] *= damp[k]; h[k] += v[k]; }
+}
+/* the block travels with the boat in whole cells, so the wake stays put on the sea */
+let ox = 0, oy = 0;
+function follow() {
+  const nx = Math.round(R.x / CM) * CM, ny = Math.round(R.y / CM) * CM;
+  const di = Math.round((nx - ox) / CM), dj = Math.round((ny - oy) / CM);
+  ox = nx; oy = ny;
+  if (!di && !dj) return;
+  if (Math.abs(di) >= S || Math.abs(dj) >= S) { h.fill(0); v.fill(0); return; }
+  const h2 = new Float32Array(S * S), v2 = new Float32Array(S * S);
+  for (let j = 0; j < S; j++) { const sj = j - dj; if (sj < 0 || sj >= S) continue;
+    for (let i = 0; i < S; i++) { const si = i + di; if (si < 0 || si >= S) continue; h2[idx(i, j)] = h[idx(si, sj)]; v2[idx(i, j)] = v[idx(si, sj)]; } }
+  h = h2; v = v2;
+}
+/* visual chop riding on the physics swell */
+const chop = [[0, 4.2, 2.2, 1], [0.5, 2.7, 1.8, 0.6], [-0.6, 1.8, 1.5, 0.45]].map(([a, L, s, w], n) => ({ a, k: TAU / L, s, w, ph: n * 2.1 }));
+
+function prog(vs, fs, attrs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t);
+    gl.shaderSource(sh, "#version 300 es\nprecision highp float;\n" + s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+const D = DEPTH.toFixed(2);
+let PR;
+try { PR = {
+  surf: prog(`in vec2 xz;in vec4 d;uniform mat4 vp;out vec3 vW;out vec3 vN;out float vF;
+    void main(){vec3 p=vec3(xz.x,d.x,xz.y);vW=p;vN=vec3(d.y,sqrt(max(1.-d.y*d.y-d.z*d.z,0.)),d.z);vF=d.w;gl_Position=vp*vec4(p,1);}`,
+  `in vec3 vW;in vec3 vN;in float vF;uniform vec3 cam,sun;uniform vec2 off;out vec4 o;
+    float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+1.),f.x),f.y);}
+    vec3 sky(vec3 d){float t=clamp(d.y*.5+.5,0.,1.);vec3 c=mix(vec3(.78,.84,.88),vec3(.15,.32,.54),pow(t,.8))*(.55+.45*sun.y);
+      float s=max(dot(d,sun),0.);return c+vec3(1.,.95,.85)*pow(s,700.)*8.+vec3(1.,.9,.75)*pow(s,14.)*.22;}
+    void main(){vec3 n=normalize(vN),v=normalize(cam-vW);float f=.02+.98*pow(1.-max(dot(n,v),0.),5.);
+      float sss=clamp(vW.y*5.+.35,0.,1.)*pow(max(dot(-v,sun)*.5+.5,0.),2.);
+      vec3 body=mix(vec3(.01,.13,.22),vec3(.05,.42,.50),clamp(.2+(1.-n.y)*4.+sss*.8,0.,1.));
+      vec3 c=mix(body,sky(reflect(-v,n)),f);
+      vec2 q=vW.xz+off;float nz=vn(q*16.)*.6+vn(q*38.)*.4;float fm=smoothstep(.35,.75,vF*nz*1.6);
+      c=mix(c,vec3(.93,.97,.98)*(.6+.4*sun.y),fm*.9);o=vec4(c,mix(.88,1.,max(f,fm)));}`, ["xz", "d"]),
+  floor: prog(`in vec2 xz;in vec4 d;in float c;uniform mat4 vp;uniform vec2 off;out float vC;out vec2 vUv;
+    void main(){vC=c;vUv=xz*.5+.5+off*.5;gl_Position=vp*vec4(xz.x,-${D},xz.y,1);}`,
+  `in float vC;in vec2 vUv;uniform float time;out vec4 o;
+    float caus(vec2 p,float tm){vec2 i=p;float c=1.;for(int n=0;n<4;n++){float t=tm*(1.-(3.5/float(n+1)));
+      i=p+vec2(cos(t-i.x)+sin(t+i.y),sin(t-i.y)+cos(t+i.x));c+=1./length(vec2(p.x/(sin(i.x+t)/.005),p.y/(cos(i.y+t)/.005)));}
+      c/=4.;c=1.17-pow(c,1.4);return pow(abs(c),8.);}
+    void main(){vec2 p=mod(vUv*6.2832*1.4,6.2832)-250.;float k=caus(p,time*.35);
+      vec3 c=vec3(.02,.08,.13)+vec3(.25,.45,.45)*(k*.12+vC*.25);o=vec4(c,1);}`, ["xz", "d", "c"]),
+  wall: prog(`in vec3 pos;in vec2 t;uniform mat4 vp;out float vD;out float vY;out float vS;
+    void main(){vD=t.x-pos.y;vY=pos.y;vS=t.y;gl_Position=vp*vec4(pos,1);}`,
+  `in float vD;in float vY;in float vS;uniform float time;uniform vec3 sun;out vec4 o;
+    void main(){float dd=clamp(vD/${D},0.,1.);vec3 c=mix(vec3(.07,.50,.58),vec3(.005,.05,.11),pow(dd,.6))*(.6+.4*sun.y);
+      float rays=.5+.5*sin(vS*22.+vY*3.+time*.5+sin(vS*6.-time*.3)*2.5);
+      c+=vec3(.07,.15,.16)*rays*pow(1.-dd,2.)*1.2*sun.y;c+=vec3(.75,.95,.97)*exp(-vD*45.)*.8;o=vec4(c,.96);}`, ["pos", "t"]),
+  flat: prog(`in vec3 pos;uniform mat4 vp;void main(){gl_Position=vp*vec4(pos,1);}`,
+    `uniform vec4 col;out vec4 o;void main(){o=col;}`, ["pos"]),
+  glow: prog(`in vec3 pos;uniform mat4 vp;out vec2 u;void main(){u=pos.xz/2.8+.5;gl_Position=vp*vec4(pos,1);}`,
+    `in vec2 u;out vec4 o;void main(){vec2 d=abs(u-.5)*2.;float m=max(d.x,d.y);o=vec4(.12,.45,.5,(1.-smoothstep(.5,1.,m))*.16);}`, ["pos"]),
+  /* the boat and the marks: lit solids, two-sided so the sail reads from both faces */
+  solid: prog(`in vec3 pos;in vec3 nrm;in vec3 col;uniform mat4 vp,model;out vec3 vW;out vec3 vN;out vec3 vC;
+    void main(){vec4 w=model*vec4(pos,1);vW=w.xyz;vN=mat3(model)*nrm;vC=col;gl_Position=vp*w;}`,
+  `in vec3 vW;in vec3 vN;in vec3 vC;uniform vec3 cam,sun,tint;uniform float alpha;out vec4 o;
+    void main(){vec3 n=normalize(vN),v=normalize(cam-vW);if(dot(n,v)<0.)n=-n;float d=max(dot(n,sun),0.);
+      vec3 c=vC*tint*(vec3(.30,.34,.40)+vec3(1.,.95,.86)*d*.9*(.5+.5*sun.y));
+      c+=pow(1.-max(dot(n,v),0.),3.)*.12;
+      float under=smoothstep(.0,-.06,vW.y);c=mix(c,c*vec3(.35,.6,.65),under*.6);o=vec4(c,alpha);}`, ["pos", "nrm", "col"]),
+  line: prog(`in vec4 pos;uniform mat4 vp;out float a;void main(){a=pos.w;gl_Position=vp*vec4(pos.xyz,1);}`,
+    `in float a;uniform vec3 col;out vec4 o;void main(){o=vec4(col,a);}`, ["pos"]),
+}; } catch (e) { console.warn(e); return fail("This graphics card could not build the sea shaders."); }
+
+const buffer = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => {
+  const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b;
+};
+const attrib = (loc, b, size, stride = 0, off = 0) => {
+  gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off);
+};
+
+const xz = new Float32Array(S * S * 2);
+for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { xz[idx(i, j) * 2] = -1 + i * CELL; xz[idx(i, j) * 2 + 1] = -1 + j * CELL; }
+const gi = [];
+for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  const a = idx(i, j), b = idx(i, j + 1), c = idx(i + 1, j), d = idx(i + 1, j + 1);
+  gi.push(a, b, c, c, b, d);
+}
+const xzR = new Float32Array(xz), xzB = buffer(xzR, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW), giB = buffer(new Uint16Array(gi), gl.ELEMENT_ARRAY_BUFFER);
+const dyn = new Float32Array(S * S * 5);
+const dynB = buffer(dyn, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+const surfVA = gl.createVertexArray(); gl.bindVertexArray(surfVA);
+attrib(0, xzB, 2); attrib(1, dynB, 4, 20, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, giB);
+const floorVA = gl.createVertexArray(); gl.bindVertexArray(floorVA);
+attrib(0, xzB, 2); attrib(2, dynB, 1, 20, 16); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, giB);
+
+const edges = [
+  Array.from({ length: S }, (_, i) => idx(i, N)), Array.from({ length: S }, (_, i) => idx(N - i, 0)),
+  Array.from({ length: S }, (_, j) => idx(N, N - j)), Array.from({ length: S }, (_, j) => idx(0, j)),
+];
+const wv = new Float32Array(4 * S * 2 * 5), wi = [];
+edges.forEach((list, w) => list.forEach((g, k) => {
+  const base = (w * S + k) * 2;
+  wv.set([xz[g * 2], 0, xz[g * 2 + 1], 0, k / N], base * 5);
+  wv.set([xz[g * 2], -DEPTH, xz[g * 2 + 1], 0, k / N], (base + 1) * 5);
+  if (k < N) { const t0 = base, b0 = base + 1, t1 = base + 2, b1 = base + 3; wi.push(t0, b0, b1, t0, b1, t1); }
+}));
+const wvB = buffer(wv, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+const wallVA = gl.createVertexArray(); gl.bindVertexArray(wallVA);
+attrib(0, wvB, 3, 20, 0); attrib(1, wvB, 2, 20, 12); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer(new Uint16Array(wi), gl.ELEMENT_ARRAY_BUFFER));
+
+function box(cx, y0, y1, hw, faces, lines) {
+  const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [cx + a * hw, b * hw]);
+  const V = (k, y) => [c[k][0], y, c[k][1]];
+  for (let k = 0; k < 4; k++) {
+    const n = (k + 1) % 4;
+    faces.push(...V(k, y0), ...V(n, y0), ...V(n, y1), ...V(k, y0), ...V(n, y1), ...V(k, y1));
+    lines.push(...V(k, y0), ...V(n, y0), ...V(k, y1), ...V(n, y1), ...V(k, y0), ...V(k, y1));
+  }
+  faces.push(...V(0, y1), ...V(1, y1), ...V(2, y1), ...V(0, y1), ...V(2, y1), ...V(3, y1));
+}
+const pf = [], pl = [];
+box(0, PLINTH - 0.14, PLINTH, 1.45, pf, pl);
+box(0, PLINTH - 4, PLINTH - 0.14, 1.3, pf, pl);
+const plF = gl.createVertexArray(); gl.bindVertexArray(plF); attrib(0, buffer(new Float32Array(pf)), 3);
+const plL = gl.createVertexArray(); gl.bindVertexArray(plL); attrib(0, buffer(new Float32Array(pl)), 3);
+const gy = PLINTH + 0.003, gq = [-1.4, gy, -1.4, 1.4, gy, -1.4, 1.4, gy, 1.4, -1.4, gy, -1.4, 1.4, gy, 1.4, -1.4, gy, 1.4];
+const glowVA = gl.createVertexArray(); gl.bindVertexArray(glowVA); attrib(0, buffer(new Float32Array(gq)), 3);
+
+/* wind streaks: line segments with per-vertex alpha */
+const NP = 80, streak = new Float32Array(NP * 2 * 4), parts = Array.from({ length: NP }, () => ({ x: 0, y: 0, l: -1 }));
+const streakB = buffer(streak, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+const streakVA = gl.createVertexArray(); gl.bindVertexArray(streakVA); attrib(0, streakB, 4);
+gl.bindVertexArray(null);
+
+/* ---------- solid meshes (pos, normal, colour) ---------- */
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const add3 = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+function tri(d, a, b, c, col, out) {
+  let n = unit(cross(sub(b, a), sub(c, a)));
+  if (out && dot(n, out) < 0) { n = [-n[0], -n[1], -n[2]]; [b, c] = [c, b]; }
+  for (const p of [a, b, c]) d.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2]);
+}
+function mesh() { const va = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  for (let k = 0; k < 3; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 36, k * 12); }
+  gl.bindVertexArray(null); return { va, b, n: 0 }; }
+function upload(m, d, dynamic) { gl.bindBuffer(gl.ARRAY_BUFFER, m.b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW); m.n = d.length / 9; }
+const WHITE = [1, 1, 1];
+const cube = mesh(), ball = mesh(), hullM = mesh(), sailM = mesh();
+{ const d = [], c = [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, .5, -.5], [-.5, .5, -.5], [-.5, -.5, .5], [.5, -.5, .5], [.5, .5, .5], [-.5, .5, .5]];
+  [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]].forEach(([a, b, e, f]) => {
+    const ctr = c[a].map((x, i) => (x + c[e][i]) / 2); tri(d, c[a], c[b], c[e], WHITE, ctr); tri(d, c[a], c[e], c[f], WHITE, ctr); });
+  upload(cube, d); }
+{ const d = [], R = 10, Q = 7, pt = (i, j) => { const th = i / R * TAU, ph = j / Q * Math.PI; return [Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th)]; };
+  for (let i = 0; i < R; i++) for (let j = 0; j < Q; j++) { const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), e = pt(i, j + 1), o = pt(i + .5, j + .5);
+    if (j > 0) tri(d, a, b, c, WHITE, o); if (j < Q - 1) tri(d, a, c, e, WHITE, o); }
+  upload(ball, d); }
+
+/* hull lofted from stations; local frame x forward, y up, z starboard, metres */
+const HULL = [0.95, 0.95, 0.92], STRIPE = [0.16, 0.52, 0.58], DECK = [0.80, 0.84, 0.85], COCK = [0.62, 0.68, 0.70];
+let geo = {};
+function buildHull() {
+  const L = P.L, B = P.B, NS = 16, M = 6, st = [];
+  const hb = (t) => B / 2 * (t < 0.6 ? 0.8 + 0.2 * Math.sin(t / 0.6 * Math.PI / 2) : Math.pow(Math.cos((t - 0.6) / 0.4 * Math.PI / 2), 0.75));
+  const sh = (t) => 0.3 + 0.12 * t * t, dp = (t) => 0.2 * Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.12));
+  for (let k = 0; k <= NS; k++) {
+    const t = k / NS, x = -L / 2 + t * L, w = hb(t), s = sh(t), d = dp(t), ring = [];
+    for (let j = 0; j <= M; j++) { const a = -Math.PI / 2 + Math.PI * j / M; ring.push([x, s - (s + d) * Math.pow(Math.cos(a), 0.6), w * Math.sin(a)]); }
+    st.push({ t, x, w, s, d, ring });
+  }
+  const dd = [];
+  for (let k = 0; k < NS; k++) for (let j = 0; j < M; j++) {
+    const a = st[k].ring[j], b = st[k + 1].ring[j], c = st[k + 1].ring[j + 1], e = st[k].ring[j + 1];
+    const mid = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2], out = [0, mid[1] - 0.05, mid[2]];
+    const col = (j === 0 || j === M - 1) ? STRIPE : HULL;
+    tri(dd, a, b, c, col, out); tri(dd, a, c, e, col, out);
+  }
+  const tr = st[0].ring, tc = [st[0].x, 0.05, 0];
+  for (let j = 0; j < M; j++) tri(dd, tc, tr[j], tr[j + 1], HULL, [-1, 0, 0]);
+  tri(dd, tr[0], tr[M], tc, HULL, [-1, 0, 0]);
+  for (let k = 0; k < NS; k++) {
+    const a = st[k], b = st[k + 1], col = a.t > 0.12 && a.t < 0.55 ? COCK : DECK;
+    const p0 = [a.x, a.s, -a.w], p1 = [b.x, b.s, -b.w], p2 = [b.x, b.s, b.w], p3 = [a.x, a.s, a.w];
+    tri(dd, p0, p1, p2, col, [0, 1, 0]); tri(dd, p0, p2, p3, col, [0, 1, 0]);
+  }
+  upload(hullM, dd);
+  geo = { deckAt: (x) => sh((x + L / 2) / L), keel: dp(0.55) };
+}
+buildHull();
+
+/* ---------- matrices ---------- */
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+const T = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+const Sc = (x, y, z) => new Float32Array([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]);
+const RY = (a) => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]); };
+const RX = (a) => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); };
+
+/* ---------- camera ---------- */
+const FOV = 0.62;
+let theta = 0.62, phiC = 0.5, dist = 5.4, aspect = 1, tgt = [0, -0.55, 0], eye, basis, vp;
+function camera() {
+  eye = [tgt[0] + dist * Math.cos(phiC) * Math.sin(theta), tgt[1] + dist * Math.sin(phiC), tgt[2] + dist * Math.cos(phiC) * Math.cos(theta)];
+  const z = unit(sub(eye, tgt)), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
+  basis = { x, y, z };
+  const V = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+  const f = 1 / Math.tan(FOV / 2), n = 0.05, fa = 60;
+  const Pm = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
+  vp = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += Pm[k * 4 + r] * V[c * 4 + k]; vp[c * 4 + r] = s; }
+}
+function waterAt(e) {
+  const t = Math.tan(FOV / 2), nx = (e.clientX / innerWidth * 2 - 1) * t * aspect, ny = (1 - e.clientY / innerHeight * 2) * t;
+  const d = [0, 1, 2].map((k) => -basis.z[k] + basis.x[k] * nx + basis.y[k] * ny);
+  if (d[1] >= -1e-4) return null;
+  const s = -eye[1] / d[1], x = eye[0] + d[0] * s, z = eye[2] + d[2] * s;
+  return Math.abs(x) < 1 && Math.abs(z) < 1 ? { x, z } : null;
+}
+function project(p) {
+  const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12], y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13], w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+  if (w <= 0.01) return null;
+  return [(x / w * 0.5 + 0.5) * innerWidth, (0.5 - y / w * 0.5) * innerHeight];
+}
+function setup() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(innerWidth * dpr)); cv.height = Math.max(1, Math.round(innerHeight * dpr));
+  aspect = innerWidth / innerHeight;
+  camera();
+  const cc = $("compass"); cc.width = 104 * dpr; cc.height = 118 * dpr;
+}
+
+/* ---------- world <-> block ---------- */
+const toGL = (x, y) => [(x - ox) / HALF, -(y - oy) / HALF];   // ripple-grid coords (snap to whole cells)
+const toR = (x, y) => [(x - R.x) / HALF, -(y - R.y) / HALF];   // render coords: the boat sits at the centre, smoothly
+function seaH(x, y, t, ws) {
+  let hh = waveAt(env, x, y, t)[0];
+  const amp = 0.011 * ws, d0 = env.dirTo;
+  for (const c of chop) { const d = d0 + c.a, p = c.k * (x * Math.cos(d) + y * Math.sin(d)) - Math.sqrt(G * c.k) * t + c.ph, s = (Math.sin(p) + 1) * 0.5; hh += amp * c.w * (2 * Math.pow(s, c.s) - 1); }
+  return hh;
+}
+function build(t) {
+  const fx = (R.x - ox) / HALF, fz = -(R.y - oy) / HALF;
+  /* inner vertices slide by the sub-cell offset; the outermost rows stay pinned to the block's edges */
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const k = idx(i, j);
+    xzR[k * 2] = i === 0 ? -1 : i === N ? 1 : xz[k * 2] - fx;
+    xzR[k * 2 + 1] = j === 0 ? -1 : j === N ? 1 : xz[k * 2 + 1] - fz;
+  }
+  const ws = sim.tws || env.speed, A = 0.5 * env.waves + 0.022 * ws + 1e-3, cap = clamp((ws - 4.5) / 5, 0, 1);
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      /* sample the sea where each vertex is drawn: inside that is the grid point, on the cut edges it slides smoothly */
+      const k = idx(i, j), wx = R.x + xzR[k * 2] * HALF, wy = R.y - xzR[k * 2 + 1] * HALF, y = seaH(wx, wy, t, ws);
+      dyn[k * 5 + 3] = clamp((y - 0.35 * A) / (0.45 * A), 0, 1) * cap;
+      Hs[k] = y * VS / HALF + h[k];
+    }
+  }
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const k = idx(i, j), c = Hs[k];
+    const l = i > 0 ? Hs[k - 1] : c, r = i < N ? Hs[k + 1] : c, u = j > 0 ? Hs[k - S] : c, d = j < N ? Hs[k + S] : c;
+    const nx = (l - r) / (2 * CELL), nz = (u - d) / (2 * CELL), m = 1 / Math.hypot(nx, 1, nz), o = k * 5;
+    dyn[o] = c; dyn[o + 1] = nx * m; dyn[o + 2] = nz * m;
+    dyn[o + 3] = Math.min(1, dyn[o + 3] + Math.abs(v[k]) * 260);
+    dyn[o + 4] = Math.max(-0.35, Math.min(1.4, -(l + r + u + d - 4 * c) * 90));
+  }
+  edges.forEach((list, w) => list.forEach((g, k) => { const o = (w * S + k) * 10; wv[o] = wv[o + 5] = xzR[g * 2]; wv[o + 2] = wv[o + 7] = xzR[g * 2 + 1]; wv[o + 1] = Hs[g]; wv[o + 3] = wv[o + 8] = Hs[g]; }));
+  gl.bindBuffer(gl.ARRAY_BUFFER, xzB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, xzR);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn);
+  gl.bindBuffer(gl.ARRAY_BUFFER, wvB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, wv);
+}
+/* boat pose on the water: heading, heel from the physics, pitch from the swell */
+function boatPose() {
+  const L = P.L, c = Math.cos(R.hd), s = Math.sin(R.hd), ws = sim.tws || env.speed;
+  const hb = seaH(R.x + c * L * 0.4, R.y + s * L * 0.4, R.t, ws), hs = seaH(R.x - c * L * 0.4, R.y - s * L * 0.4, R.t, ws);
+  const pitch = Math.atan2((hb - hs) * VS, L * 0.8) * 0.8, y = ((hb + hs) / 2 * VS) / HALF;
+  const gx = 0, gz = 0, M = 1 / HALF, ph = R.phi;
+  const F = [c, 0, -s], U = [0, 1, 0], Sb = [s, 0, c];
+  const U1 = add3([U[0] * Math.cos(ph), Math.cos(ph), 0], Sb, Math.sin(ph)), S1 = add3(Sb.map((q) => q * Math.cos(ph)), U, -Math.sin(ph));
+  const F2 = add3(F.map((q) => q * Math.cos(pitch)), U1, Math.sin(pitch)), U2 = add3(U1.map((q) => q * Math.cos(pitch)), F, -Math.sin(pitch));
+  const sink = sim.cap ? -0.15 : 0;
+  return new Float32Array([F2[0] * M, F2[1] * M, F2[2] * M, 0, U2[0] * M, U2[1] * M, U2[2] * M, 0, S1[0] * M, S1[1] * M, S1[2] * M, 0, gx, y + sink * M, gz, 1]);
+}
+function buildSail(time) {
+  const mx = 0.15 * P.L, yb = geo.deckAt(mx) + 0.55, luff = P.mast * 0.95, bd = sim.boomDir;
+  const tack = [mx, yb, 0], head = [mx, yb + luff, 0], clew = [mx + Math.cos(bd) * P.boom, yb, -Math.sin(bd) * P.boom];
+  const chord = unit(sub(clew, tack));
+  let side = [0, 0, 0], amt = 0;
+  const fm = Math.hypot(sim.sF[0], sim.sF[1]);
+  if (!sim.luff && fm > 0) { side = unit([sim.sF[0], 0, -sim.sF[1]]); const k = dot(side, chord); side = unit(add3(side, chord, -k)); amt = 0.16 * P.boom * clamp(sim.sailCL / 1.2, 0.25, 1); }
+  else side = unit([-chord[2], 0, chord[0]]);
+  const flap = sim.luff ? 0.09 * P.boom * Math.min(1, sim.aws / 4) : 0, NU = 8, NW = 8, pts = [];
+  for (let w = 0; w <= NW; w++) for (let u = 0; u <= NU; u++) {
+    const fw = w / NW, fu = u / NU, Lw = add3(tack, sub(head, tack), fw), Rw = add3(clew, sub(head, clew), fw);
+    let p = add3(Lw, sub(Rw, Lw), fu);
+    const bell = 4 * fu * (1 - fu) * (1 - 0.55 * fw);
+    p = add3(p, side, amt * bell + flap * bell * Math.sin(time * 24 + fu * 9 + fw * 4));
+    pts.push(p);
+  }
+  const d = [], at = (u, w) => pts[w * (NU + 1) + u], SC = sim.cap ? [0.75, 0.78, 0.8] : [0.97, 0.97, 0.95];
+  for (let w = 0; w < NW; w++) for (let u = 0; u < NU; u++) { tri(d, at(u, w), at(u + 1, w), at(u + 1, w + 1), SC); tri(d, at(u, w), at(u + 1, w + 1), at(u, w + 1), SC); }
+  upload(sailM, d, true);
+  return { tack, head, clew, yb };
+}
+
+/* ---------- controls ---------- */
+const keymap = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "in", KeyW: "in", ArrowDown: "out", KeyS: "out", KeyR: "up", KeyF: "down", KeyQ: "port", KeyE: "stbd" };
+const skip = (e) => e.target.closest && e.target.closest("input,select,textarea,[role=slider]");
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { try { parent.postMessage("museum:close", location.origin); } catch (_) {} return; }
+  if (skip(e)) return;
+  if (e.code === "Space") { e.preventDefault(); setPause(!paused); return; }
+  if (e.code === "KeyV") { setChase(!chase); return; }
+  const k = keymap[e.code]; if (k) { keys[k] = true; if (e.code.startsWith("Arrow")) e.preventDefault(); }
+});
+addEventListener("keyup", (e) => { const k = keymap[e.code]; if (k) keys[k] = false; });
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+document.querySelectorAll(".pad button").forEach((b) => {
+  const k = b.dataset.k, on = (e) => { e.preventDefault(); keys[k] = true; try { b.setPointerCapture(e.pointerId); } catch (_) {} }, off = () => { keys[k] = false; };
+  b.addEventListener("pointerdown", on); b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("lostpointercapture", off);
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+});
+let drag = null;
+cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false }; cv.focus(); });
+cv.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) drag.moved = true;
+  if (!drag.moved) return;
+  if (chase) setChase(false);
+  theta -= (e.clientX - drag.x) * 0.006;
+  phiC = clamp(phiC + (e.clientY - drag.y) * 0.005, 0.1, 1.4);
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+cv.addEventListener("pointerup", (e) => {
+  if (drag && !drag.moved && mode === "free") { const w = waterAt(e); if (w) target = { x: R.x + w.x * HALF, y: R.y - w.z * HALF }; }
+  drag = null;
+});
+cv.addEventListener("pointercancel", () => { drag = null; });
+const touches = new Map(); let pinch = 0;
+cv.addEventListener("pointerdown", (e) => { touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); drag = null; } });
+cv.addEventListener("pointermove", (e) => { if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, e); if (touches.size === 2 && pinch) { const [a, b] = [...touches.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); dist = clamp(dist * pinch / d, 1.1, 12); pinch = d; } });
+for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = 0; });
+cv.addEventListener("wheel", (e) => { e.preventDefault(); dist = clamp(dist * Math.exp(e.deltaY * 0.001), 1.1, 12); }, { passive: false });
+function setMode(m) {
+  mode = m; $("m-free").setAttribute("aria-pressed", m === "free"); $("m-race").setAttribute("aria-pressed", m === "race");
+  if (m === "race") { target = null; startRace(); $("modenote").textContent = "Twice around: beat to the windward mark " + RACE_LEG + " m upwind, run back to the leeward mark. Get within " + RACE_ROUND + " m to round." + (best ? " Best " + fmtT(best) + "." : ""); }
+  else { race = null; $("modenote").textContent = "Click the water to drop a target, or just sail."; }
+}
+$("k-you").onclick = () => setSkipper("you"); $("k-ai").onclick = () => setSkipper("ai");
+$("k-gen").onchange = (e) => { pickGen(+e.target.value); if (champs.length) setSkipper("ai"); };
+$("m-free").onclick = () => setMode("free"); $("m-race").onclick = () => { setMode("race"); toast("Race on. Beat upwind"); };
+function setPause(p) { paused = p; $("b-pause").innerHTML = "<i>Space</i>" + (p ? "Resume" : "Pause"); }
+function setChase(c) { chase = c; $("b-chase").setAttribute("aria-pressed", c); }
+$("b-pause").onclick = () => setPause(!paused);
+$("b-chase").onclick = () => setChase(!chase);
+$("b-ts").onchange = (e) => { tscale = +e.target.value; };
+function resetBoat() { const x = sim.x, y = sim.y, t = sim.t, caps = sim.caps; sim = newBoat(env.dirTo + Math.PI / 2); Object.assign(sim, { x, y, t, caps }); Object.assign(ctl, { rud: 0, sheet: 0.45, board: 1, crew: 0 }); crewI = 0; decideK = 0; if (brain && brain.reset) brain.reset(); }
+$("b-reset").onclick = resetBoat;
+$("b-seed").onclick = () => { const keep = { speed: env.speed, from: env.from, shift: env.shift, gust: env.gust, waves: env.waves }; env = makeEnv((Math.random() * 1e9) | 0); Object.assign(env, keep); envDirs(env); toast("New wind pattern"); };
+$("b-clr").onclick = () => { polar = new Array(37).fill(0); drawPolar(); };
+$("b-knobs").onclick = () => { const k = $("knobs"), o = k.classList.toggle("open"); $("b-knobs").setAttribute("aria-expanded", o); };
+let geneT;
+const sliders = [
+  ["w-spd", "o-spd", (x) => { env.speed = x; }, (x) => (x * KN).toFixed(0) + " kn"],
+  ["w-shf", "o-shf", (x) => { env.shift = x; }, (x) => "±" + x + "°"],
+  ["w-gst", "o-gst", (x) => { env.gust = x / 100 * 0.6; }, (x) => x + "%"],
+  ["w-wav", "o-wav", (x) => { env.waves = x; }, (x) => x.toFixed(2) + " m"],
+  ["w-sun", "o-sun", (x) => { sunEl = x; }, (x) => x < 0.25 ? "Low" : x < 0.6 ? "Mid" : "High"],
+  ["g-sail", "o-sail", (x) => { genes.sail = x; }, (x) => x.toFixed(1) + " m²"],
+  ["g-len", "o-len", (x) => { genes.length = x; }, (x) => x.toFixed(1) + " m"],
+  ["g-brd", "o-brd", (x) => { genes.board = x; }, (x) => x.toFixed(2) + " m"],
+  ["g-bm", "o-bm", (x) => { genes.beam = x; }, (x) => x.toFixed(2) + " m"],
+];
+for (const [id, o, set, fmt] of sliders) {
+  const el = $(id), f = () => { const x = +el.value; set(x); $(o).textContent = fmt(x); P = boatParams(genes); if (id[0] === "g") { clearTimeout(geneT); geneT = setTimeout(buildHull, 60); } };
+  el.addEventListener("input", f); f();
+}
+const dial = $("dial");
+function drawDial() {
+  const a = rad(env.from), tx = Math.sin(a) * 44, ty = -Math.cos(a) * 44;
+  let s = '<circle r="54" fill="rgba(60,154,163,.18)" stroke="rgba(233,226,214,.25)" stroke-width="2"/>';
+  [["N", 0], ["E", 90], ["S", 180], ["W", 270]].forEach(([l, d]) => { const r = rad(d); s += `<text x="${Math.sin(r) * 38}" y="${-Math.cos(r) * 38 + 4}" fill="#8a857b" font-size="12" text-anchor="middle">${l}</text>`; });
+  const hx = -tx * 0.35, hy = -ty * 0.35, ux = -Math.sin(a), uy = Math.cos(a);
+  s += `<line x1="${tx}" y1="${ty}" x2="${hx}" y2="${hy}" stroke="#7cc8ff" stroke-width="5" stroke-linecap="round"/>`;
+  s += `<polygon points="${hx + ux * 11},${hy + uy * 11} ${hx - uy * 9},${hy + ux * 9} ${hx + uy * 9},${hy - ux * 9}" fill="#7cc8ff"/><circle cx="${tx}" cy="${ty}" r="8" fill="#e9e2d6"/>`;
+  dial.innerHTML = s; dial.setAttribute("aria-valuenow", Math.round(env.from));
+  $("o-dir").textContent = Math.round(env.from) + "° " + ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(env.from / 45) % 8];
+}
+function setFrom(d) { env.from = ((Math.round(d) % 360) + 360) % 360; envDirs(env); drawDial(); if (mode === "race" && race && race.leg === 0 && sim.t - race.t0 < 2) startRace(); }
+function dialPt(e) { const r = dial.getBoundingClientRect(); setFrom(deg(Math.atan2(e.clientX - r.left - r.width / 2, -(e.clientY - r.top - r.height / 2)))); }
+dial.addEventListener("pointerdown", (e) => { dial.setPointerCapture(e.pointerId); dialPt(e); dial.onpointermove = dialPt; });
+dial.addEventListener("pointerup", () => { dial.onpointermove = null; });
+dial.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); setFrom(env.from - 5); } else if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); setFrom(env.from + 5); } });
+setFrom(30);
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+
+/* ---------- HUD ---------- */
+const pointOfSail = (twa) => { const d = deg(twa); return d < 38 ? "In irons" : d < 60 ? "Close-hauled" : d < 80 ? "Close reach" : d < 110 ? "Beam reach" : d < 150 ? "Broad reach" : "Running"; };
+function curTarget() { return mode === "free" ? target : race && !race.done ? race.marks[race.legs[race.leg]] : null; }
+function hud() {
+  const spd = Math.hypot(sim.u, sim.v) * KN, twa = Math.abs(wrap(sim.hd - (sim.twd + Math.PI)));
+  $("spd").innerHTML = spd.toFixed(1) + "<small>kn</small>";
+  let p = pointOfSail(twa) + " · " + Math.round(deg(twa)) + "° off the wind";
+  const tg = curTarget();
+  if (tg) { const dx = tg.x - sim.x, dy = tg.y - sim.y, d = Math.hypot(dx, dy), c = Math.cos(sim.hd), s = Math.sin(sim.hd), vx = sim.u * c - sim.v * s, vy = sim.u * s + sim.v * c;
+    p += " · VMG " + ((vx * dx + vy * dy) / d * KN).toFixed(1) + " kn · " + Math.round(d) + " m to go"; }
+  if (skipper === "ai" && champs.length) p = "AI gen " + champs[+$("k-gen").value].generation + " · " + p;
+  $("pos").textContent = p;
+  const hd = Math.round(deg(Math.abs(sim.phi)));
+  $("heel").textContent = sim.cap ? "Capsized! Righting in " + Math.ceil(sim.cap) + "…" : "Heel " + hd + "°" + (hd > 2 ? (sim.phi > 0 ? " to starboard" : " to port") : "") + (sim.caps ? " · capsizes " + sim.caps : "");
+  const windward = Math.sign(wrap((sim.twd + Math.PI) - sim.hd)) || 1;
+  const bar = (id, x, mid) => { const b = $(id); if (mid) { b.style.left = (50 + Math.min(0, x) * 50) + "%"; b.style.width = Math.abs(x) * 50 + "%"; } else { b.style.left = "0"; b.style.width = x * 100 + "%"; } };
+  bar("c-rud", sim.rud, 1); bar("c-sht", sim.sheet); bar("c-brd", sim.board); bar("c-crw", clamp(sim.crew * windward, -1, 1), 1);
+  $("race").textContent = mode === "race" && race ? (race.done ? "Finished in " + fmtT(race.time) + (best ? " · best " + fmtT(best) : "") : "Leg " + (race.leg + 1) + "/4 · " + legNames[race.leg] + " · " + fmtT(sim.t - race.t0)) : "";
+}
+const cc = $("compass"), cx2 = cc.getContext("2d");
+function drawCompass() {
+  const d = cc.width / 104, X = 52, Y = 52, r = 34;
+  cx2.setTransform(d, 0, 0, d, 0, 0); cx2.clearRect(0, 0, 104, 118);
+  const up = Math.atan2(Math.cos(theta), -Math.sin(theta)), scr = (a) => a - up + Math.PI / 2;
+  cx2.strokeStyle = "rgba(233,226,214,.25)"; cx2.lineWidth = 1.5; cx2.beginPath(); cx2.arc(X, Y, r, 0, TAU); cx2.stroke();
+  const n = scr(Math.PI / 2); cx2.fillStyle = "#8a857b"; cx2.font = "11px Helvetica, Arial, sans-serif"; cx2.textAlign = "center"; cx2.textBaseline = "middle";
+  cx2.fillText("N", X + Math.cos(n) * (r + 8), Y - Math.sin(n) * (r + 8));
+  const arrow = (a, col, len) => { const s = scr(a), fx = X - Math.cos(s) * len, fy = Y + Math.sin(s) * len; cx2.strokeStyle = col; cx2.fillStyle = col; cx2.lineWidth = 3; cx2.beginPath(); cx2.moveTo(fx, fy); cx2.lineTo(X, Y); cx2.stroke();
+    cx2.beginPath(); cx2.moveTo(X, Y); cx2.lineTo(X - Math.cos(s - 0.45) * 9, Y + Math.sin(s - 0.45) * 9); cx2.lineTo(X - Math.cos(s + 0.45) * 9, Y + Math.sin(s + 0.45) * 9); cx2.fill(); };
+  arrow(sim.twd, "#7cc8ff", r - 2); arrow(sim.hd + sim.awa, "#e8834e", r - 12);
+  const hs = scr(sim.hd); cx2.strokeStyle = "#e9e2d6"; cx2.lineWidth = 2; cx2.beginPath(); cx2.moveTo(X + Math.cos(hs) * (r - 6), Y - Math.sin(hs) * (r - 6)); cx2.lineTo(X + Math.cos(hs) * (r + 4), Y - Math.sin(hs) * (r + 4)); cx2.stroke();
+  cx2.font = "10px Helvetica, Arial, sans-serif"; cx2.fillStyle = "#7cc8ff"; cx2.fillText("true", 30, 108); cx2.fillStyle = "#e8834e"; cx2.fillText("apparent", 72, 108);
+}
+const pc = $("polar"), pctx = pc.getContext("2d");
+function drawPolar() {
+  const d = Math.min(2, window.devicePixelRatio || 1), w = pc.clientWidth, hh = pc.clientHeight; if (!w) return;
+  if (pc.width !== Math.round(w * d)) { pc.width = Math.round(w * d); pc.height = Math.round(hh * d); }
+  pctx.setTransform(d, 0, 0, d, 0, 0); pctx.clearRect(0, 0, w, hh);
+  const x0 = 16, y0 = hh / 2, R = Math.min(w - 44, hh / 2 - 10), mx = Math.max(0.6, ...polar) * 1.1;
+  pctx.strokeStyle = "rgba(233,226,214,.18)"; pctx.lineWidth = 1;
+  for (const f of [0.25, 0.5, 0.75, 1]) { pctx.beginPath(); pctx.arc(x0, y0, R * f, -Math.PI / 2, Math.PI / 2); pctx.stroke(); }
+  for (let a = 0; a <= 180; a += 45) { const r = rad(a); pctx.beginPath(); pctx.moveTo(x0, y0); pctx.lineTo(x0 + Math.sin(r) * R, y0 - Math.cos(r) * R); pctx.stroke(); }
+  pctx.fillStyle = "#8a857b"; pctx.font = "11px Helvetica, Arial, sans-serif"; pctx.textAlign = "left"; pctx.fillText("wind ↓", x0 + 4, 10); pctx.fillText(mx.toFixed(2) + "×", x0 + R + 3, y0 + 4);
+  pctx.strokeStyle = "#3c9aa3"; pctx.fillStyle = "#3c9aa3"; pctx.lineWidth = 2; pctx.beginPath(); let on = false;
+  polar.forEach((x, i) => { if (!x) { on = false; return; } const r = rad(i * 5), X = x0 + Math.sin(r) * x / mx * R, Y = y0 - Math.cos(r) * x / mx * R; on ? pctx.lineTo(X, Y) : pctx.moveTo(X, Y); on = true; }); pctx.stroke();
+  if (!polar.some((x) => x)) { pctx.fillText("Sail at different angles to fill this in", x0 + 14, y0 + 4); }
+}
+
+/* ---------- labels for marks ---------- */
+const labels = $("labels"), lblPool = [];
+function label(n, p, text) { let e = lblPool[n]; if (!e) { e = document.createElement("div"); e.className = "lbl"; labels.appendChild(e); lblPool[n] = e; }
+  const s = p && project(p); if (!s) { e.style.display = "none"; return; } e.style.display = "block"; e.style.left = s[0] + "px"; e.style.top = s[1] + "px"; e.textContent = text; }
+
+/* ---------- drawing ---------- */
+const useP = (Q, un) => {
+  gl.useProgram(Q.p);
+  for (const n in un) {
+    const l = Q.u[n], x = un[n];
+    if (l == null) continue;
+    if (typeof x === "number") gl.uniform1f(l, x);
+    else if (x.length === 16) gl.uniformMatrix4fv(l, false, x);
+    else if (x.length === 4) gl.uniform4fv(l, x);
+    else if (x.length === 2) gl.uniform2fv(l, x);
+    else gl.uniform3fv(l, x);
+  }
+};
+const drawSolid = (m, model, tint, alpha = 1) => { gl.uniformMatrix4fv(PR.solid.u.model, false, model); gl.uniform3fv(PR.solid.u.tint, tint); gl.uniform1f(PR.solid.u.alpha, alpha); gl.bindVertexArray(m.va); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
+const bx = (cx, cy, cz, sx, sy, sz, rot = 0) => mul(T(cx, cy, cz), mul(RY(rot), Sc(sx, sy, sz)));
+function drawMarks(sun, time) {
+  const list = [];
+  if (mode === "race" && race) race.marks.forEach((m, i) => list.push({ x: m.x, y: m.y, name: m.n, col: i === 0 ? [0.95, 0.42, 0.2] : [1, 0.78, 0.25], active: !race.done && race.legs[race.leg] === i }));
+  if (mode === "free" && target) list.push({ x: target.x, y: target.y, name: "Target", col: [0.95, 0.42, 0.2], active: true });
+  const ws = sim.tws || env.speed;
+  list.forEach((m, n) => {
+    let [gx, gz] = toR(m.x, m.y); const dm = Math.round(Math.hypot(m.x - sim.x, m.y - sim.y));
+    if (Math.abs(gx) < 0.97 && Math.abs(gz) < 0.97) {
+      const y = seaH(m.x, m.y, R.t, ws) * VS / HALF, r = 0.7 / HALF;
+      drawSolid(ball, mul(T(gx, y + r * 0.3, gz), Sc(r, r * 0.9, r)), m.col);
+      drawSolid(cube, bx(gx, y + r + 0.9 / HALF, gz, 0.08 / HALF, 1.8 / HALF, 0.08 / HALF), [0.3, 0.3, 0.3]);
+      drawSolid(cube, bx(gx + 0.3 / HALF, y + r + 1.5 / HALF, gz, 0.6 / HALF, 0.4 / HALF, 0.02 / HALF), m.col);
+      label(n, [gx, y + 3 / HALF, gz], m.name + (m.active ? " · " + dm + " m" : ""));
+    } else {
+      const bgx = 0, bgz = 0, dx = gx, dz = gz;
+      const t = Math.min((Math.sign(dx) * 0.985 - bgx) / (dx || 1e-9), (Math.sign(dz) * 0.985 - bgz) / (dz || 1e-9));
+      const ex = bgx + dx * t, ez = bgz + dz * t, pole = m.active ? 0.32 : 0.18;
+      drawSolid(cube, bx(ex, pole / 2, ez, 0.012, pole, 0.012), m.col, m.active ? 1 : 0.5);
+      drawSolid(cube, bx(ex, pole, ez, 0.04, 0.04, 0.04, time), m.col, m.active ? 1 : 0.5);
+      label(n, [ex, pole + 0.03, ez], m.name + " · " + dm + " m");
+    }
+  });
+  for (let n = list.length; n < lblPool.length; n++) lblPool[n].style.display = "none";
+}
+function drawBoat(sun) {
+  const Mb = boatPose(), L = P.L, sl = buildSail(sim.t);
+  drawSolid(hullM, Mb, [1, 1, 1]);
+  const mx = 0.15 * L, deck = geo.deckAt(mx);
+  drawSolid(cube, mul(Mb, bx(mx, deck + P.mast * 0.5 + 0.3, 0, 0.08, P.mast + 0.6, 0.08)), [0.55, 0.58, 0.6]);
+  drawSolid(cube, mul(Mb, mul(T(mx, sl.yb, 0), mul(RY(sim.boomDir), bx(P.boom / 2, 0, 0, P.boom, 0.07, 0.07)))), [0.2, 0.24, 0.27]);
+  const cbx = 0.05 * L, cbd = 0.1 + 1.0 * P.D * sim.board;
+  drawSolid(cube, mul(Mb, bx(cbx, -geo.keel - cbd / 2 + 0.05, 0, 0.32, cbd, 0.03)), [0.12, 0.16, 0.2]);
+  const rd = sim.rud * 0.6;
+  drawSolid(cube, mul(Mb, mul(T(-L / 2, 0, 0), mul(RY(Math.PI + rd), bx(0.16, -0.35, 0, 0.3, 0.8, 0.03)))), [0.12, 0.16, 0.2]);
+  drawSolid(cube, mul(Mb, mul(T(-L / 2, geo.deckAt(-L / 2) + 0.12, 0), mul(RY(rd), bx(0.45, 0, 0, 0.9, 0.04, 0.04)))), [0.55, 0.36, 0.18]);
+  const cz = -sim.crew * P.crewArm, cxp = -0.12 * L, cd = geo.deckAt(cxp), lean = clamp(-cz / Math.max(0.3, P.B / 2), -1.2, 1.2) * 0.6;
+  drawSolid(ball, mul(Mb, mul(T(cxp, cd + 0.12, cz), mul(RX(-lean), mul(T(0, 0.32, 0), Sc(0.2, 0.36, 0.17))))), [1, 0.78, 0.24]);
+  drawSolid(ball, mul(Mb, mul(T(cxp, cd + 0.12, cz), mul(RX(-lean), mul(T(0, 0.78, 0), Sc(0.12, 0.13, 0.12))))), [0.4, 0.27, 0.16]);
+  const fly = mul(Mb, mul(T(mx, deck + P.mast + 0.6, 0), mul(RY(sim.awa), bx(0.25, 0, 0, 0.5, 0.05, 0.02))));
+  drawSolid(cube, fly, [0.95, 0.42, 0.2]);
+  gl.disable(gl.CULL_FACE);
+  drawSolid(sailM, Mb, [1, 1, 1], 0.96);
+  return Mb;
+}
+function streaks(simEl) {
+  const [wx, wy] = windAt(env, sim.t), ws = Math.hypot(wx, wy) || 1, ux = wx / ws, uy = wy / ws, len = 0.5 + ws * 0.3;
+  for (let n = 0; n < NP; n++) {
+    const p = parts[n];
+    let [gx, gz] = toR(p.x, p.y);
+    if (p.l < 0 || Math.abs(gx) > 1 || Math.abs(gz) > 1) { p.x = R.x + (Math.random() * 2 - 1) * HALF; p.y = R.y + (Math.random() * 2 - 1) * HALF; p.l = 1 + Math.random() * 2; p.hgt = 0.6 + Math.random() * 2.5; [gx, gz] = toR(p.x, p.y); }
+    p.x += wx * simEl; p.y += wy * simEl; p.l -= simEl * 0.6;
+    const a = 0.28 * Math.min(1, p.l) * Math.min(1, ws / 3), y = p.hgt / HALF;
+    const [tx, tz] = toR(p.x - ux * len, p.y - uy * len);
+    streak.set([gx, y, gz, a, tx, y, tz, 0], n * 8);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, streakB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, streak);
+}
+
+/* ---------- loop ---------- */
+let last = performance.now(), acc = 0, hudT = 0, polT = 0, time = 0;
+function frame(now) {
+  const el = Math.min(0.1, (now - last) / 1000); last = now; let simEl = 0;
+  let prev = { x: sim.x, y: sim.y, hd: sim.hd, phi: sim.phi, t: sim.t };
+  if (!paused) { acc += el * tscale; let n = 0; while (acc >= DT && n < 80) { prev = { x: sim.x, y: sim.y, hd: sim.hd, phi: sim.phi, t: sim.t }; if (skipper === "ai" && brain) aiDecide(); else human(DT); step(sim, ctl, P, env, DT); post(); acc -= DT; n++; simEl += DT; } if (n >= 80) acc = 0; }
+  /* draw between the last two physics steps, so motion is smooth at any frame rate */
+  { const a = paused ? 1 : clamp(acc / DT, 0, 1), big = Math.hypot(sim.x - prev.x, sim.y - prev.y) > 5;
+    R = big ? { x: sim.x, y: sim.y, hd: sim.hd, phi: sim.phi, t: sim.t } : { x: prev.x + (sim.x - prev.x) * a, y: prev.y + (sim.y - prev.y) * a, hd: prev.hd + wrap(sim.hd - prev.hd) * a, phi: prev.phi + (sim.phi - prev.phi) * a, t: prev.t + (sim.t - prev.t) * a }; }
+  time += el;
+  follow();
+  if (simEl > 0) {
+    const spd = Math.hypot(sim.u, sim.v), c = Math.cos(sim.hd), s = Math.sin(sim.hd);
+    const [sx, sz] = toGL(sim.x - c * P.L * 0.45, sim.y - s * P.L * 0.45), [bx2, bz2] = toGL(sim.x + c * P.L * 0.35, sim.y + s * P.L * 0.35);
+    drop(sx, sz, 0.07, 0.0011 * spd * Math.min(1, simEl * 60)); drop(bx2, bz2, 0.05, 0.0007 * spd * Math.min(1, simEl * 60));
+    if (sim.cap) drop(sx, sz, 0.12, 0.002);
+    ripple(); if (tscale > 1) ripple();
+  }
+  build(R.t);
+  if (chase) { const want = Math.atan2(-Math.cos(sim.hd), Math.sin(sim.hd)); theta += wrap(want - theta) * Math.min(1, el * 1.5); }
+  { const zf = clamp((6 - dist) / 4.6, 0, 1); tgt = [0, -0.4 * (1 - zf) + 0.03 * zf, 0]; camera(); }
+  streaks(simEl);
+
+  const sun = unit([-0.45, sunEl * 1.6 + 0.05, -0.55]), off = [R.x / HALF, -R.y / HALF];
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.043, 0.039, 0.039, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.depthMask(true);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+  useP(PR.flat, { vp, col: [0.043, 0.039, 0.039, 1] }); gl.bindVertexArray(plF); gl.drawArrays(gl.TRIANGLES, 0, pf.length / 3);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  useP(PR.flat, { vp, col: [0.91, 0.886, 0.84, 0.55] }); gl.bindVertexArray(plL); gl.drawArrays(gl.LINES, 0, pl.length / 3);
+  gl.depthMask(false); useP(PR.glow, { vp }); gl.bindVertexArray(glowVA); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.depthMask(true); gl.disable(gl.BLEND);
+
+  useP(PR.floor, { vp, time, off }); gl.bindVertexArray(floorVA); gl.drawElements(gl.TRIANGLES, gi.length, gl.UNSIGNED_SHORT, 0);
+  /* the boat and marks go in before the water, so the sea's surface veils what is under it */
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  useP(PR.solid, { vp, cam: eye, sun });
+  drawMarks(sun, time);
+  drawBoat(sun);
+  gl.enable(gl.CULL_FACE); gl.depthMask(false);
+  useP(PR.wall, { vp, time, sun }); gl.bindVertexArray(wallVA); gl.drawElements(gl.TRIANGLES, wi.length, gl.UNSIGNED_SHORT, 0);
+  gl.depthMask(true);
+  useP(PR.surf, { vp, cam: eye, sun, off }); gl.bindVertexArray(surfVA); gl.drawElements(gl.TRIANGLES, gi.length, gl.UNSIGNED_SHORT, 0);
+  gl.disable(gl.CULL_FACE); gl.depthMask(false);
+  useP(PR.line, { vp, col: [1, 1, 1] }); gl.bindVertexArray(streakVA); gl.drawArrays(gl.LINES, 0, NP * 2);
+  gl.depthMask(true);
+
+  hudT += el; if (hudT > 0.1) { hudT = 0; hud(); drawCompass(); }
+  polT += el; if (polT > 0.5) { polT = 0; drawPolar(); }
+  requestAnimationFrame(frame);
+}
+
+setup();
+R = { x: sim.x, y: sim.y, hd: sim.hd, phi: sim.phi, t: sim.t };
+ox = Math.round(sim.x / CM) * CM; oy = Math.round(sim.y / CM) * CM;
+cv.focus();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

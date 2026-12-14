@@ -1,6 +1,7 @@
 import { ART } from "@/lib/art";
 import { sourceLinks, type Work } from "@/lib/museum";
 import PlayButton from "./PlayButton";
+import ClampText from "./ClampText";
 
 /** One line-art plate as an inline SVG */
 export function Plate({ art, className }: { art: string; className?: string }) {
@@ -22,16 +23,17 @@ export function Picture({ work }: { work: Work }) {
 
 /**
  * The body of a work's label: paragraphs, a Play button for playable works, notes,
- * links, links to its code on GitHub, and for catalogue works the list. Play opens the screening room
+ * links, links to its code on GitHub, and for catalogue works the list. With `clamp` (the phone
+ * and list views) the label's paragraphs fold to a few lines with a Read more button. Play opens the screening room
  * (components/Theatre.tsx) in the room and on phones alike.
  */
-export default function WorkDetails({ work }: { work: Work }) {
+export default function WorkDetails({ work, clamp = false }: { work: Work; clamp?: boolean }) {
   const c = work.catalogueList;
+  const label = work.label.map((p, i) => <p key={i}>{p}</p>);
   return (
     <>
-      {work.label.map((p, i) => (
-        <p key={i}>{p}</p>
-      ))}
+      {/* in the phone and list views the label folds to a few lines, with "Read more" */}
+      {clamp ? <ClampText>{label}</ClampText> : label}
       {work.play && (
         <div className="play">
           <PlayButton play={work.play} />

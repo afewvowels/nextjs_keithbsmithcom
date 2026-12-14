@@ -14,3 +14,6 @@ playwright/.cache/
 
 # screenshots and files Claude saves while working
 Claude outputs/
+
+# float32 brain copies build.py --f32 writes for the tests
+games-src/*/brain-f32.bin

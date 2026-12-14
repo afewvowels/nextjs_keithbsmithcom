@@ -1397,6 +1397,44 @@ html[data-view="list"] .view-room {
   margin: 0;
 }
 
+/* A label folded to five lines (components/ClampText.tsx): 16px text on 24px lines is 7.5em.
+   When it runs longer, its foot fades out above the Read more button. */
+.clamp:not(.open) {
+  max-height: 7.5em;
+  overflow: hidden;
+}
+
+.clamp.long:not(.open) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+/* the first paragraph's top margin moves outside, so all five lines fit in the fold */
+.clamp {
+  margin-top: 1em;
+}
+
+.clamp > p:first-child {
+  margin-top: 0;
+}
+
+.read-more {
+  margin: 4px 0 14px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.read-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .flat-work .meta {
   color: var(--muted);
   font-size: 15px;

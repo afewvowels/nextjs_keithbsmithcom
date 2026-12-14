@@ -36,20 +36,25 @@ for (const [kind, states] of [["torch", fx.states], ["unity", fx.states], ["torc
 // 2. paintings the way the page paints them (Painting.stroke): top choices, a roll from the brain's odds when the top
 //    choice would make the copy worse or go round in circles, and the brush put down when no roll helps either
 const BUDGETS = [4, 8, 16, 32, 48];
-const res = {}, repeats = {}, worse = {}, used = {};
+const res = {}, repeats = {}, worse = {}, used = {}, scribbles = {};
 for (const [lesson, c] of [["Peaks", 0.5], ["Village", 1]]) {
   for (const kind of Object.keys(brains)) {
     const br = brains[kind], rng = C.mulberry32(17), sums = BUDGETS.map(() => 0);
     let ms = 0, strokes = 0;
-    repeats[kind] = repeats[kind] || 0; worse[kind] = worse[kind] || 0; used[kind] = used[kind] || [];
+    repeats[kind] = repeats[kind] || 0; worse[kind] = worse[kind] || 0; used[kind] = used[kind] || []; scribbles[kind] = scribbles[kind] || 0;
     for (let i = 0; i < n; i++) {
       const target = C.render(C.scene(c, rng));
       BUDGETS.forEach((b, j) => {
         const p = new C.Painting(target, c, b, br.cell), t0 = Date.now(), dice = C.mulberry32(i * 31 + j);
         while (!p.done) {
-          const before = p.seen.size, s0 = p.score, r = p.stroke(br, dice);
+          const before = p.seen.size, s0 = p.score, was = Int8Array.from(p.canvas), r = p.stroke(br, dice);
           if (!r.stopped && p.seen.size === before) repeats[kind]++;
           if (p.score < s0 - 1e-9) worse[kind]++;
+          if (!r.stopped) {
+            let fixed = 0, broke = 0;
+            for (let q = 0; q < C.PIX; q++) { const a = was[q] === target[q], z = p.canvas[q] === target[q]; if (!a && z) fixed++; else if (a && !z) broke++; }
+            if (fixed <= broke) scribbles[kind]++;
+          }
         }
         if (lesson === "Village" && b === 48) used[kind].push(p.strokes.length);
         ms += Date.now() - t0; strokes += b;
@@ -72,6 +77,8 @@ check(res.Villagetorch3[3] > res.Villagetorch[3], "torch-03 beats torch-02 at 32
 const total = 2 * n * BUDGETS.reduce((a, b) => a + b, 0), rep = Object.values(repeats).reduce((a, b) => a + b, 0);
 check(rep === 0, `paintings don't go round in circles (${Object.entries(repeats).map(([k, v]) => `${k} ${v}`).join(", ")} strokes back to an earlier canvas)`);
 check(Object.values(worse).every((v) => v === 0), `no stroke makes the copy worse (${Object.entries(worse).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+// on the 1-pixel grid every stroke has to fix more pixels than it breaks (the 2-pixel brains need such strokes)
+check(scribbles.torch3 === 0, `torch-03 never scribbles: every stroke fixes more pixels than it breaks (${Object.entries(scribbles).map(([k, v]) => `${k} ${v}`).join(", ")} strokes that don't)`);
 console.log("strokes used of 48 on Village (the rest after the brush goes down): " +
   Object.entries(used).map(([k, v]) => `${k} ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}`).join(", "));
 // no stroke can make a copy worse (checked above); a bigger budget is a different painting, planned differently, so

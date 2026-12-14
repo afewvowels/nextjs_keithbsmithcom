@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     template: "%s · Keith B. Smith",
   },
   description:
-    "A small museum of things Keith B. Smith has made: Factorio mods, 3D work, and browser games.",
+    "A small museum of things Keith B. Smith has made: trained AI agents, Factorio mods, 3D work, and browser games.",
 };
 
 export const viewport: Viewport = {

@@ -568,8 +568,9 @@ class Painting {
     this._trunk = null;
     return { ...r, action: a };
   }
-  /** A whole stroke the way the page paints. The brain's top choice, unless that stroke would make the copy worse,
-      change nothing, or bring the canvas back to one it has already painted (a top choice can't change, so it would
+  /** A whole stroke the way the page paints. The brain's top choice, unless that stroke would make the copy worse
+      (on the 1-pixel grid: unless it raises the score and fixes more pixels than it breaks), change nothing, or
+      bring the canvas back to one it has already painted (a top choice can't change, so it would
       go round in circles). Then it rolls from its own odds, as in training, up to 16 times, for a stroke that leads
       somewhere new without making the copy worse; if none does, it puts the brush down and the painting is
       finished, whatever strokes are left. Late in a long painting the brains have nothing left they know how to
@@ -577,7 +578,16 @@ class Painting {
       other. Returns {slot, rolled, stopped, ...paint}; stopped strokes have stroke null. */
   stroke(brain, rng) {
     const brush0 = this.brush, here = hashCanvas(this.canvas);
-    const bad = (a) => { const h = this.peek(a); return h === here || this.seen.has(h) || this.gain(a) < 0; };
+    const bad = (a) => {
+      const h = this.peek(a);
+      if (h === here || this.seen.has(h)) return true;
+      const g = this.gain(a, true);
+      // on the 1-pixel grid a stroke has to fix more pixels than it breaks: the score weighs colours equally, so a
+      // stroke can raise it by fixing a few pixels of a rare colour while scribbling over a lot of a common one. On
+      // the 2-pixel grid that's how a coarse brush gets thin trunks and roofs in at all, so there it only has to
+      // help the score (holding the 2-pixel brains to the strict rule cost torch-02 0.927 -> 0.811 at 32 strokes)
+      return this.cell === 1 ? !(g.score > 0 && g.fixed > g.broke) : g.score < 0;
+    };
     let slot = this.dip(brain), a = this.choose(brain), rolled = false;
     if (bad(a)) {
       let ok = false;
@@ -594,15 +604,16 @@ class Painting {
     }
     return { slot, rolled, stopped: false, ...this.paint(brain, a) };
   }
-  /** How much the score would change if action a were painted with the current brush. */
-  gain(a) {
+  /** How much the score would change if action a were painted with the current brush; with counts, also how many
+      pixels it would fix and break: {score, fixed, broke}. */
+  gain(a, counts = false) {
     const [u0, v0, u1, v1] = boxFromAction(a[2], a[3], a[4], a[5]), m = cover(a[0], u0, v0, u1, v1);
-    let d = 0;
+    let d = 0, fixed = 0, broke = 0;
     for (let i = 0; i < PIX; i++) if (m[i]) {
       const was = this.canvas[i] === this.target[i], now = this.brush === this.target[i];
-      if (was !== now) d += now ? this.w[i] : -this.w[i];
+      if (was !== now) { if (now) { d += this.w[i]; fixed++; } else { d -= this.w[i]; broke++; } }
     }
-    return d;
+    return counts ? { score: d, fixed, broke } : d;
   }
   /** The canvas's hash if action a were painted with the current brush. */
   peek(a) {

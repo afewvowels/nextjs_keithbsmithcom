@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board Builders</title>
+<style>
+  /* Board Builders: two trained networks build a computer by talking in eight symbols. Museum chrome over two rooms. */
+  :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #5a5650; --line: #d9d3c7; --plaster: #f1ece2;
+    --parts: #b8392c; --trace: #c9a24a; --good: #3f7a4f; }
+  html, body { margin: 0; min-height: 100%; background: #2b2f3a; color: var(--ink);
+    font: 15px/1.4 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  body { padding: 64px 14px 96px; box-sizing: border-box; }
+  .ui { position: fixed; z-index: 2; user-select: none; }
+  .top { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; pointer-events: none; }
+  .plaque { background: rgba(253, 252, 249, 0.94); border: 1px solid var(--ink); border-radius: 10px; padding: 6px 12px; }
+  .top b { font-size: 19px; letter-spacing: -0.01em; font-weight: 700; }
+  #status { color: var(--soft); margin-left: 10px; }
+  #tally { font-size: 14px; color: var(--soft); text-align: right; font-variant-numeric: tabular-nums; }
+  #tally b { color: var(--ink); font-size: 16px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px) minmax(0, 1fr); gap: 14px;
+    max-width: 1440px; margin: 0 auto; }
+  .room { background: var(--frame); border: 1px solid var(--ink); border-radius: 12px; padding: 14px 16px 16px; min-width: 0; }
+  .room h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .room .sees { margin: 2px 0 12px; font-size: 13px; color: var(--soft); }
+  .who-b { color: var(--ink); } .who-p { color: var(--parts); }
+  /* Builder */
+  .facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+  #workload { grid-column: 1 / -1; }
+  .fact { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+  .fact b { color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .fact svg { display: block; }
+  .fact.meter { flex-direction: column; align-items: stretch; justify-content: center; gap: 5px; }
+  .meter .gauge { width: 100%; height: 8px; border-radius: 4px; background: var(--plaster); overflow: hidden; }
+  .meter .gauge i { display: block; height: 100%; width: 0; background: var(--ink); transition: width 0.4s; }
+  .meter.over .gauge i { background: var(--parts); }
+  #board { width: 100%; height: auto; display: block; }
+  .note { font-size: 13px; color: var(--soft); margin: 8px 0 0; min-height: 1.4em; }
+  .note.bad { color: var(--parts); font-weight: 700; }
+  /* Conversation */
+  .talk { display: flex; flex-direction: column; gap: 8px; }
+  .turn { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 52px;
+    border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .turn .speaker { font-size: 13px; font-weight: 700; }
+  .turn .speaker small { display: block; font-weight: 400; color: var(--soft); font-size: 11px; }
+  .glyphs { display: flex; gap: 6px; align-items: center; min-height: 40px; }
+  .glyphs .g { width: 40px; height: 40px; opacity: 0; transform: translateY(4px); transition: opacity 0.25s, transform 0.25s; }
+  .glyphs .g.on { opacity: 1; transform: none; }
+  .glyphs .heard { margin-left: 8px; display: flex; gap: 3px; align-items: center; font-size: 11px; color: var(--soft); }
+  .glyphs .heard .g { width: 22px; height: 22px; opacity: 1; transform: none; }
+  .gloss { grid-column: 2; font-size: 12px; color: var(--soft); font-style: italic; margin-top: -2px; }
+  .order { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; min-height: 40px; }
+  .slip { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px 2px 4px; display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--soft); }
+  .slip b { color: var(--ink); }
+  .result { margin-top: 10px; border-radius: 10px; background: var(--plaster); padding: 10px 12px; min-height: 64px; }
+  .result .big { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+  .result .small { font-size: 13px; color: var(--soft); }
+  /* Parts Room */
+  #shelf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .part { border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px 5px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    transition: opacity 0.3s, border-color 0.3s, background 0.3s; position: relative; }
+  .part .name { font-size: 11px; color: var(--soft); }
+  .part .stats { font-size: 11px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .part .stats span { color: var(--soft); }
+  .part.picked { border-color: var(--parts); border-width: 2px; padding: 5px 3px 4px; background: #fbf1ef; }
+  .part.sent { opacity: 0.35; }
+  .part .to { position: absolute; top: 3px; right: 5px; font-size: 11px; font-weight: 700; color: var(--parts); }
+  .legend { font-size: 12px; color: var(--soft); margin-top: 10px; }
+  /* Controls */
+  .bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px;
+    border-radius: 999px; background: rgba(253, 252, 249, 0.94); border: 1px solid var(--ink);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-width: calc(100% - 24px); }
+  .bar button { font: inherit; color: inherit; background: transparent; border: 1px solid rgba(42, 40, 37, 0.35);
+    min-height: 40px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .bar button:hover { background: rgba(42, 40, 37, 0.08); border-color: var(--ink); }
+  .bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: var(--frame); border-color: var(--ink); }
+  .bar .short { display: none; }
+  #brainlabel { display: block; text-align: center; color: #c9c4ba; font-size: 12px; margin: 14px auto 0; max-width: 1440px; }
+  @media (max-width: 960px) {
+    main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .talkroom { grid-column: 1 / -1; order: 3; }
+  }
+  @media (max-width: 1100px) {
+    .bar { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 24px; gap: 4px; padding: 4px; }
+    .bar button { padding: 0 11px; font-size: 13px; min-height: 36px; }
+    body { padding-bottom: 130px; }
+  }
+  @media (max-width: 720px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .talkroom { order: 0; }
+    .top { position: static; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 0 12px; }
+    #tally { text-align: left; }
+    #status { display: block; margin: 2px 0 0; }
+    body { padding-top: 12px; padding-bottom: 110px; }
+    .bar .long { display: none; } .bar .short { display: inline; }
+    #shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .part .name { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="ui top">
+  <div class="plaque"><b>Board Builders</b><span id="status" aria-live="polite"></span></div>
+  <div class="plaque" id="tally" aria-live="polite"></div>
+</div>
+<main>
+  <section class="room" aria-labelledby="h-builder">
+    <h2 id="h-builder" class="who-b">The Builder</h2>
+    <p class="sees">Sees the board, the job it must run and the limits. Can't see the shelf.</p>
+    <div class="facts">
+      <div class="fact" id="workload"></div>
+      <div class="fact meter" id="power"><span>Power <b>0</b> of <b>0</b></span><div class="gauge"><i></i></div></div>
+      <div class="fact meter" id="heat"><span>Heat <b>0</b> of <b>0</b></span><div class="gauge"><i></i></div></div>
+    </div>
+    <svg id="board" viewBox="0 0 344 236" role="img" aria-label="The board"></svg>
+    <p class="note" id="boardnote"></p>
+  </section>
+  <section class="room talkroom" aria-labelledby="h-talk">
+    <h2 id="h-talk">Their conversation</h2>
+    <p class="sees">Four turns, three symbols each. Nobody told them what the symbols mean.</p>
+    <div class="talk" id="talk"></div>
+    <div class="turn" style="border-bottom: 0">
+      <div class="speaker who-b">Builder's order<small>one part per socket</small></div>
+      <div class="order" id="order"></div>
+    </div>
+    <div class="result" id="result" aria-live="polite"></div>
+  </section>
+  <section class="room" aria-labelledby="h-parts">
+    <h2 id="h-parts" class="who-p">The Parts Room</h2>
+    <p class="sees">Sees the shelf: every part's power, heat and performance. Can't see the board.</p>
+    <div id="shelf"></div>
+    <p class="legend">P power, H heat, ★ performance. Power and heat count against the Builder's limits; performance is what a part is worth.</p>
+  </section>
+</main>
+<span id="brainlabel"></span>
+<div class="ui bar" role="toolbar" aria-label="Controls">
+  <button id="new">New puzzle</button>
+  <button id="pause" aria-pressed="false">Pause</button>
+  <button id="speed">Speed: 1×</button>
+  <button id="scramble" aria-pressed="false"><span class="long">Scramble their messages</span><span class="short">Scramble</span></button>
+  <button id="best" aria-pressed="false"><span class="long">Show the best build</span><span class="short">Best build</span></button>
+  <button id="notes" aria-pressed="true">Notes</button>
+</div>
+<script>
+%%CORE%%
+</script>
+<script>
+"use strict";
+const BRAIN = "%%BRAIN%%";
+const BRAIN_LABEL = "%%BRAIN_LABEL%%";
+const B = window.BB;
+const GLYPHS = ["<path d=\"M72.5 27.5 A31 31 0 1 0 80.5 50\"/><circle cx=\"50\" cy=\"50\" r=\"6.5\" fill=\"currentColor\" stroke=\"none\"/>", "<path d=\"M40 88 V20 M40 60 Q42 36 76 30\"/><circle cx=\"62\" cy=\"72\" r=\"6.5\" fill=\"currentColor\" stroke=\"none\"/>", "<path d=\"M18 82 H40 V58 H62 V34 H84\"/>", "<path d=\"M51.4 53.7 L50.9 54.4 L50.2 55.0 L49.2 55.5 L48.2 55.8 L47.0 55.8 L45.7 55.6 L44.4 55.2 L43.2 54.4 L42.1 53.4 L41.1 52.2 L40.4 50.7 L39.9 49.0 L39.7 47.1 L39.9 45.2 L40.4 43.3 L41.3 41.4 L42.6 39.6 L44.2 38.1 L46.2 36.8 L48.4 35.8 L50.9 35.2 L53.5 35.1 L56.2 35.4 L58.8 36.2 L61.4 37.6 L63.7 39.4 L65.8 41.6 L67.5 44.2 L68.7 47.2 L69.4 50.4 L69.6 53.8 L69.1 57.3 L68.1 60.7 L66.4 63.9 L64.1 66.9 L61.3 69.5 L58.1 71.6 L54.4 73.1 L50.4 74.1 L46.3 74.3 L42.0 73.8 L37.9 72.6 L33.9 70.6 L30.3 67.9 L27.1 64.6 L24.5 60.7 L22.5 56.3 L21.3 51.6\"/>", "<path d=\"M12 46 Q31 20 50 46 T88 46\"/><circle cx=\"31\" cy=\"74\" r=\"6.5\" fill=\"currentColor\" stroke=\"none\"/>", "<path d=\"M50 14 L78 44 L50 74 L22 44 Z M50 74 V90\"/>", "<path d=\"M16 24 H84 M30 24 V52 M50 24 V80 M70 24 V40\"/>", "<path d=\"M24 86 V46 A26 26 0 0 1 76 46 V86 M50 86 V62\"/>"];
+const ICONS = {"rock": "<path d=\"M18 70 L26 38 L50 22 L76 30 L86 56 L72 80 L34 84 Z\"/><path d=\"M26 38 L50 50 L86 56 M50 50 L44 84\"/>", "paper": "<path d=\"M28 16 H60 L76 32 V84 H28 Z\"/><path d=\"M60 16 V32 H76\"/><path d=\"M38 50 H66 M38 62 H66 M38 74 H56\"/>", "scissors": "<circle cx=\"32\" cy=\"74\" r=\"11\"/><circle cx=\"66\" cy=\"74\" r=\"11\"/><path d=\"M39 65 L70 16 M59 65 L30 16\"/>", "spock": "<path d=\"M30 88 V62 Q30 54 38 54 H70 Q78 54 78 62 V76 Q78 88 66 88 Z\"/><path d=\"M38 54 L33 22 M46 54 L43 17 M62 54 L66 17 M70 54 L76 23\"/><path d=\"M30 70 L17 58\"/>", "lizard": "<ellipse cx=\"82\" cy=\"45\" rx=\"9\" ry=\"6.5\"/><path d=\"M73 46 Q62 51 52 47 Q40 42 28 47 Q14 53 16 66 Q18 77 31 74\"/><path d=\"M64 49 L70 34 L77 32 M64 49 L69 63 L76 66 M40 45 L35 31 L28 29 M40 45 L35 60 L28 62\"/>"};
+const NAMES = ["Rock", "Paper", "Scissors", "Spock", "Lizard"];
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const $ = (id) => document.getElementById(id);
+const pair = B.makePair(B.decodeHalf(BRAIN, atob));
+$("brainlabel").textContent = "The pair: " + BRAIN_LABEL + ". The networks run here in JavaScript.";
+
+const glyph = (t, size, color) => `<svg viewBox="0 0 100 100" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="${size < 30 ? 10 : 8}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color:${color}">${GLYPHS[t]}</svg>`;
+const icon = (e, size, color = "#2a2825", sw = 7) => `<svg viewBox="0 0 100 100" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[B.ELEMENTS[e]]}</svg>`;
+const glyphName = ["Ring", "Sprout", "Steps", "Curl", "Wave", "Kite", "Comb", "Arch"];
+
+// ---------- state ----------
+const params = new URLSearchParams(location.search);
+let rnd = B.mulberry32(+(params.get("seed") || (Date.now() & 0x7fffffff)));
+let speed = 1, paused = false, scramble = false, showBest = false, notes = true;
+let gen = 0, current = null;
+const tally = { normal: [], scrambled: [] };
+
+// ---------- timing (cancellable, pausable) ----------
+class Cancel extends Error {}
+function wait(ms, my) {
+  return new Promise((resolve, reject) => {
+    let left = reduceMotion ? Math.min(ms, 120) : ms / speed;
+    let last = performance.now();
+    (function tick(now) {
+      if (my !== gen) return reject(new Cancel());
+      if (!paused) left -= now - last;
+      last = now;
+      if (left <= 0) resolve(); else requestAnimationFrame(tick);
+    })(last);
+  });
+}
+
+// ---------- drawing ----------
+const CELL = 104, PAD = 14, SIZE = 88;
+const cx = (q) => PAD + (q % B.COLS) * CELL + SIZE / 2 + 4, cy = (q) => PAD + Math.floor(q / B.COLS) * CELL + SIZE / 2 + 4;
+
+function drawBoard(p, a, opts = {}) {
+  const ghost = opts.order || null, br = opts.build || null;
+  let s = "";
+  // traces under the sockets
+  B.EDGES.forEach(([u, v], e) => {
+    if (!p.traces[e]) return;
+    const win = br && br.wins.find(([w, l]) => (w === u && l === v) || (w === v && l === u));
+    s += `<line x1="${cx(u)}" y1="${cy(u)}" x2="${cx(v)}" y2="${cy(v)}" stroke="#2a2825" stroke-width="12" stroke-linecap="round"/>`;
+    s += `<line x1="${cx(u)}" y1="${cy(u)}" x2="${cx(v)}" y2="${cy(v)}" stroke="${win ? "#e0b23a" : "#c9a24a"}" stroke-width="${win ? 8 : 6}" stroke-linecap="round"/>`;
+  });
+  for (let q = 0; q < B.N_POS; q++) {
+    const x = PAD + (q % B.COLS) * CELL + 4, y = PAD + Math.floor(q / B.COLS) * CELL + 4;
+    if (p.sockets[q] < 0) {
+      s += `<rect x="${x + 6}" y="${y + 6}" width="${SIZE - 12}" height="${SIZE - 12}" rx="10" fill="none" stroke="#d9d3c7" stroke-width="1.5" stroke-dasharray="5 5"/>`;
+      continue;
+    }
+    const [e1, e2] = B.accepts(p.sockets[q]);
+    s += `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}" rx="12" fill="#fdfcf9" stroke="#2a2825" stroke-width="1.6"/>`;
+    s += `<text x="${x + 9}" y="${y + 18}" font-size="13" font-weight="700" fill="#2a2825">${B.LABELS[q]}</text>`;
+    s += `<g transform="translate(${x + SIZE - 46},${y + 5}) scale(0.19)" opacity="0.55">${iconInner(e1)}</g>`;
+    s += `<g transform="translate(${x + SIZE - 24},${y + 5}) scale(0.19)" opacity="0.55">${iconInner(e2)}</g>`;
+    const part = a && a[q] >= 0 ? p.shelf[a[q]] : null;
+    if (part) {
+      s += `<g transform="translate(${x + 22},${y + 22}) scale(0.44)">${iconInner(part.element, 8)}</g>`;
+      const val = br ? br.base[q] + br.bonus[q] : null;
+      s += `<text x="${x + SIZE / 2}" y="${y + SIZE - 8}" font-size="12" text-anchor="middle" fill="#5a5650">${val === null ? "perf " + part.perf : fmt(val) + (br.bonus[q] ? " +trace" : "")}</text>`;
+    } else if (ghost && ghost[q] >= 0 && br) {
+      s += `<g transform="translate(${x + 26},${y + 22}) scale(0.36)" opacity="0.25">${iconInner(ghost[q], 8)}</g>`;
+      s += `<text x="${x + SIZE / 2}" y="${y + SIZE - 8}" font-size="11" text-anchor="middle" fill="#b8392c">none came</text>`;
+    } else if (ghost && ghost[q] >= 0) {
+      s += `<g transform="translate(${x + 26},${y + 26}) scale(0.36)" opacity="0.35">${iconInner(ghost[q], 8)}</g>`;
+      s += `<text x="${x + SIZE / 2}" y="${y + SIZE - 8}" font-size="11" text-anchor="middle" fill="#5a5650">ordered</text>`;
+    } else if (ghost) {
+      s += `<text x="${x + SIZE / 2}" y="${y + SIZE / 2 + 6}" font-size="12" text-anchor="middle" fill="#9a958c">left empty</text>`;
+    } else {
+      s += `<text x="${x + SIZE / 2}" y="${y + SIZE / 2 + 10}" font-size="11" text-anchor="middle" fill="#9a958c">takes either</text>`;
+    }
+  }
+  const board = $("board");
+  board.innerHTML = s;
+  board.style.opacity = br && br.brownout ? 0.45 : 1;
+  const n = p.sockets.filter((k) => k >= 0).length;
+  board.setAttribute("aria-label", `The board: ${n} socket${n === 1 ? "" : "s"} and ${p.traces.filter(Boolean).length} traces`);
+}
+function iconInner(e, sw = 7) {
+  return `<g fill="none" stroke="#2a2825" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICONS[B.ELEMENTS[e]]}</g>`;
+}
+const fmt = (v) => (Math.round(v * 100) / 100).toString();
+
+function drawFacts(p, power = 0, heat = 0) {
+  const beat = [0, 1, 2, 3, 4].filter((e) => B.beats(e, p.workload)).map((e) => NAMES[e]).join(" and ");
+  $("workload").innerHTML = `${icon(p.workload, 28)}<span>Job: <b>${NAMES[p.workload]}</b><br><small>${beat} parts run it twice as well</small></span>`;
+  const meter = (id, name, used, limit) => {
+    const el = $(id);
+    el.querySelector("span").innerHTML = `${name} <b>${used}</b> of <b>${limit}</b>`;
+    el.querySelector("i").style.width = Math.min(100, (100 * used) / limit) + "%";
+    el.classList.toggle("over", used > limit);
+  };
+  meter("power", "Power", power, p.power_budget);
+  meter("heat", "Heat", heat, p.heat_limit);
+}
+
+function drawShelf(p, picks = {}, sent = new Set()) {
+  $("shelf").innerHTML = p.shelf.map((s, i) => {
+    const to = picks[i];
+    return `<div class="part${to !== undefined ? " picked" : ""}${sent.has(i) ? " sent" : ""}" aria-label="${NAMES[s.element]}: power ${s.power}, heat ${s.heat}, performance ${s.perf}">
+      ${to !== undefined ? `<span class="to">→ ${B.LABELS[to]}</span>` : ""}
+      ${icon(s.element, 34)}<span class="name">${NAMES[s.element]}</span>
+      <span class="stats"><span>P</span>${s.power} <span>H</span>${s.heat} <span>★</span>${s.perf}</span></div>`;
+  }).join("");
+}
+
+function resetTalk() {
+  $("talk").innerHTML = [0, 1, 2, 3].map((t) => {
+    const b = t % 2 === 0;
+    return `<div class="turn" id="turn${t}"><div class="speaker ${b ? "who-b" : "who-p"}">${b ? "Builder" : "Parts Room"}<small>${b ? "to the Parts Room" : "to the Builder"}</small></div>
+      <div class="glyphs" id="glyphs${t}"></div></div>`;
+  }).join("");
+  $("order").innerHTML = "";
+  $("result").innerHTML = "";
+}
+
+// Messages whose meaning we can read (from python_board_builders' dictionary for bb-05)
+function gloss(t, said) {
+  if (!notes || t % 2) return "";
+  const [a, b, c] = said;
+  if (b === 2 && c === 0) return "Ends in Steps, Ring: usually “the power budget is tight”.";
+  if (b === 3 && c === 5) return "Ends in Curl, Kite: usually “the power budget is roomy”.";
+  if (a === 7 && b === 7 && c === 6) return "Usually “the power budget is in between”.";
+  if (a === 3 && b === 7 && c === 6) return "Usually “the job is Spock”.";
+  return "";
+}
+
+// ---------- one round ----------
+async function round() {
+  const my = ++gen;
+  const { puzzle: p, best } = B.generate(rnd);
+  const scrambleNow = scramble;
+  const g = B.playRound(pair, p, scrambleNow ? () => Math.floor(rnd() * B.CFG.vocab) : null);
+  current = { p, best, g, scrambled: scrambleNow };
+  resetTalk();
+  drawFacts(p);
+  drawBoard(p, null);
+  drawShelf(p);
+  $("boardnote").textContent = ""; $("boardnote").className = "note";
+  status("A new puzzle. The Builder looks at its board…");
+  await wait(1100, my);
+
+  for (let t = 0; t < B.CFG.turns; t++) {
+    const builder = t % 2 === 0, color = builder ? "#2a2825" : "#b8392c";
+    status(builder ? "The Builder is talking" : "The Parts Room answers");
+    const row = $("glyphs" + t);
+    row.innerHTML = g.messages[t].map((tok) => `<span class="g" title="${glyphName[tok]}">${glyph(tok, 40, color)}</span>`).join("");
+    row.setAttribute("aria-label", "Symbols: " + g.messages[t].map((tok) => glyphName[tok]).join(", "));
+    for (const el of row.querySelectorAll(".g")) { el.classList.add("on"); await wait(380, my); }
+    if (scrambleNow) row.insertAdjacentHTML("beforeend", `<span class="heard">heard ${g.heard[t].map((tok) => `<span class="g">${glyph(tok, 22, "#8a857c")}</span>`).join("")}</span>`);
+    const note = gloss(t, g.messages[t]);
+    if (note) $("turn" + t).insertAdjacentHTML("beforeend", `<div class="gloss">${note}</div>`);
+    await wait(650, my);
+  }
+
+  status("The Builder sends its order");
+  const order = [];
+  for (let q = 0; q < B.N_POS; q++) {
+    if (p.sockets[q] < 0) continue;
+    order.push(q);
+    $("order").insertAdjacentHTML("beforeend", g.order[q] >= 0
+      ? `<span class="slip"><b>${B.LABELS[q]}</b>${icon(g.order[q], 20)}${NAMES[g.order[q]]}</span>`
+      : `<span class="slip"><b>${B.LABELS[q]}</b>nothing</span>`);
+    drawBoard(p, null, { order: g.order.map((e, r) => (r <= q ? e : -1)) });
+    await wait(330, my);
+  }
+  await wait(400, my);
+
+  status("The Parts Room picks from the shelf");
+  const picks = {}, sent = new Set(), placed = new Array(B.N_POS).fill(-1);
+  let power = 0, heat = 0;
+  for (let q = 0; q < B.N_POS; q++) {
+    if (g.order[q] < 0) continue;
+    const i = g.assignment[q];
+    if (i < 0) {
+      $("boardnote").textContent = `Nothing sent for ${B.LABELS[q]}${p.shelf.some((s) => s.element === g.order[q]) ? "" : `: there's no ${NAMES[g.order[q]]} on the shelf`}.`;
+      await wait(400, my);
+      continue;
+    }
+    picks[i] = q;
+    drawShelf(p, picks, sent);
+    await wait(420, my);
+    sent.add(i);
+    placed[q] = i;
+    power += p.shelf[i].power; heat += p.shelf[i].heat;
+    drawShelf(p, picks, sent);
+    drawBoard(p, placed, { order: g.order });
+    drawFacts(p, power, heat);
+    await wait(260, my);
+  }
+
+  status("Powering up");
+  await wait(500, my);
+  const br = g.build;
+  drawBoard(p, br.assignment, { build: br, order: g.order });
+  const notesOut = br.wins.map(([w, l]) => `${NAMES[p.shelf[br.assignment[w]].element]} ${B.VERBS[p.shelf[br.assignment[w]].element + "," + p.shelf[br.assignment[l]].element]} ${NAMES[p.shelf[br.assignment[l]].element]} across a trace: +50%`);
+  if (br.brownout) { $("boardnote").textContent = `Brownout: ${br.power} power on a budget of ${p.power_budget}. The build scores nothing.`; $("boardnote").className = "note bad"; }
+  else {
+    if (br.throttle < 1) notesOut.push(`Too hot: ${br.heat} heat on a limit of ${p.heat_limit}, so it runs at ${Math.round(br.throttle * 100)}%.`);
+    $("boardnote").textContent = notesOut.join(" ");
+  }
+  const pct = Math.round((100 * br.score) / best.score);
+  (scrambleNow ? tally.scrambled : tally.normal).push(br.score / best.score);
+  $("result").innerHTML = `<div class="big">${pct}% of the best build</div>
+    <div class="small">They built ${fmt(br.score)}; the best possible from this shelf is ${fmt(best.score)}.${scrambleNow ? " Their messages were scrambled on the way." : ""}</div>`;
+  drawTally();
+  current.done = true;
+  status(pct >= 100 ? "A perfect build" : pct >= 80 ? "Built" : pct > 0 ? "Built, not quite the best" : "Nothing worked");
+  if (showBest) await revealBest(my);
+  await wait(4200, my);
+  round().catch(stopIfCancelled);
+}
+
+async function revealBest(my) {
+  if (!current) return;
+  const { p, best, g } = current;
+  await wait(1600, my);
+  const bb = B.breakdown(p, best.assignment);
+  drawBoard(p, best.assignment, { build: bb });
+  drawFacts(p, bb.power, bb.heat);
+  $("boardnote").textContent = "The best build from this shelf (theirs comes back in a moment).";
+  await wait(2600, my);
+  drawBoard(p, g.build.assignment, { build: g.build, order: g.order });
+  drawFacts(p, g.build.power, g.build.heat);
+  $("boardnote").textContent = "";
+}
+
+function drawTally() {
+  const avg = (xs) => Math.round((100 * xs.reduce((a, b) => a + b, 0)) / xs.length);
+  const parts = [];
+  if (tally.normal.length) parts.push(`<b>${avg(tally.normal)}%</b> of the best, over ${tally.normal.length} build${tally.normal.length === 1 ? "" : "s"}`);
+  if (tally.scrambled.length) parts.push(`scrambled: <b>${avg(tally.scrambled)}%</b> over ${tally.scrambled.length}`);
+  $("tally").innerHTML = parts.join(" · ");
+}
+function status(s) { $("status").textContent = s; }
+function stopIfCancelled(e) { if (!(e instanceof Cancel)) throw e; }
+
+// ---------- controls ----------
+const SPEEDS = [1, 2, 4];
+const press = (id, on) => $(id).setAttribute("aria-pressed", on ? "true" : "false");
+$("new").onclick = () => { round().catch(stopIfCancelled); };
+$("pause").onclick = () => { paused = !paused; press("pause", paused); $("pause").textContent = paused ? "Play" : "Pause"; };
+$("speed").onclick = () => { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]; $("speed").textContent = `Speed: ${speed}×`; };
+$("scramble").onclick = () => { scramble = !scramble; press("scramble", scramble);
+  status(scramble ? "From the next puzzle, every symbol is swapped for a random one on the way" : "Their messages get through again from the next puzzle"); };
+$("best").onclick = () => { showBest = !showBest; press("best", showBest); if (showBest && current && current.done) revealBest(gen).catch(stopIfCancelled); };
+$("notes").onclick = () => { notes = !notes; press("notes", notes); document.querySelectorAll(".gloss").forEach((el) => { el.hidden = !notes; }); };
+addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("button") && (e.key === " " || e.key === "Enter")) return;
+  if (e.key === "Escape") { try { window.parent.postMessage("museum:close", location.origin); } catch (err) { /* sandboxed */ } }
+  else if (e.key === "n" || e.key === "N") $("new").click();
+  else if (e.key === " ") { e.preventDefault(); $("pause").click(); }
+  else if (e.key === "s" || e.key === "S") $("scramble").click();
+});
+
+round().catch(stopIfCancelled);
+</script>
+</body>
+</html>

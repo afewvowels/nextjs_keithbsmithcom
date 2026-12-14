@@ -45,7 +45,7 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
             <br />
             {w.medium}
           </p>
-          <WorkDetails work={w} />
+          <WorkDetails work={w} clamp />
         </article>
       ))}
       {!works.length && <p>This gallery is being installed. Check back soon.</p>}
