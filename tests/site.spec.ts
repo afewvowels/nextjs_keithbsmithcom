@@ -627,7 +627,9 @@ test("Soccer Twos waits in the archive, and its four players take the pitch in t
   const game = page.frameLocator(".theatre iframe");
   await expect(game.locator("canvas#pitch")).toBeAttached();
   await expect(game.locator("#score")).toContainText("Blue");
-  await expect(game.locator("#brainlabel")).toContainText("soccer-06");
+  await expect(game.locator("#brainlabel")).toContainText("from scratch");   // game version 4: a blank brain, not soccer-06's
+  await game.getByRole("button", { name: "Its eyes" }).click();
+  await expect(game.locator("#eyes .row")).toHaveCount(19);                   // run 3, sidestep 3, turn 3, kick 8, sprint 2
   await game.getByRole("button", { name: "You play" }).click();
   await expect(game.locator("#status")).toContainText("You're Blue A");
   await game.getByRole("button", { name: "Brain: sure" }).click();
