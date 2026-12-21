@@ -52,7 +52,13 @@ export default function ArchiveFlat({ gallery: g }: { gallery: Gallery }) {
         <Link href="/" className="wordmark">
           Keith B. Smith
         </Link>
-        <ViewToggle to="room" />
+        {/* Map jumps to the gallery and archive list at the foot of the page */}
+        <div className="flat-actions">
+          <ViewToggle to="room" />
+          <a href="#galleries" className="hbtn flat-map">
+            Map
+          </a>
+        </div>
       </header>
       <h1>{g.name}: the Archive</h1>
       <p className="sub">
@@ -65,7 +71,7 @@ export default function ArchiveFlat({ gallery: g }: { gallery: Gallery }) {
       <h2 className="flat-h">Archived</h2>
       {stored.length ? stored.map((it) => <Item key={it.work.id} it={it} />) : <p className="sub">Nothing archived yet.</p>}
 
-      <nav className="flat-nav" aria-label="Galleries">
+      <nav className="flat-nav" id="galleries" tabIndex={-1} aria-label="Galleries">
         <h2>Galleries</h2>
         <ul>
           {GALLERIES.map((o) => (

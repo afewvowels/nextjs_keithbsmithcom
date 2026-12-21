@@ -337,6 +337,22 @@ test("Shatter opens in the screening room and breaks when clicked", async ({ pag
   expect(errors).toEqual([]);
 });
 
+test("Bottle hangs in 3D & Animation, and Play tumbles the real bottle", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/3d-and-animation#bottle");
+  await expect(panel(page).getByRole("heading", { name: "Bottle", level: 2 })).toBeVisible();
+  await panel(page).getByRole("button", { name: "▶ Play" }).click();
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  const piece = page.frameLocator(".theatre iframe");
+  await expect(piece.locator("canvas#gl")).toBeAttached();
+  await expect(piece.locator("button#liquid")).toHaveText("Wine");
+  await piece.locator("button#liquid").click();
+  await expect(piece.locator("button#liquid")).toHaveText("Whiskey");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
 test("plinths hold snowglobes, and walking up to one gives it a shake", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/games-and-mods");
@@ -976,4 +992,21 @@ test("on phones, long labels fold to a few lines with Read more", async ({ page 
   await work.getByRole("button", { name: "Read more" }).click();
   await expect(work.getByRole("button", { name: "Read less" })).toHaveAttribute("aria-expanded", "true");
   expect(await text.evaluate((e) => e.clientHeight)).toBeGreaterThan(folded);
+});
+
+test("Web Projects hangs Utopia* and Lower Pemmican, each linking to its site", async ({ page }) => {
+  await page.goto("/galleries/web-projects#utopia-galaxy");
+  await expect(panel(page).getByRole("heading", { name: "Utopia*", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /utopiagalaxy\.com/ })).toHaveAttribute("href", "https://utopiagalaxy.com");
+  await page.goto("/galleries/web-projects#lower-pemmican");
+  await expect(panel(page).getByRole("heading", { name: "Lower Pemmican", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /lowerpemmican\.com/ })).toHaveAttribute("href", "https://lowerpemmican.com");
+});
+
+test("on phones, the Map button at the top jumps to the gallery and archive list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/galleries/ai-playground");
+  await page.locator(".flat").getByRole("link", { name: "Map" }).click();
+  await expect(page).toHaveURL(/#galleries$/);
+  await expect(page.locator("#galleries")).toBeInViewport();
 });

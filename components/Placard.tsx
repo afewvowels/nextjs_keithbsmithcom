@@ -17,7 +17,13 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
         <Link href="/" className="wordmark">
           Keith B. Smith
         </Link>
-        <ViewToggle to="room" />
+        {/* Map jumps to the gallery and archive list at the foot of the page */}
+        <div className="flat-actions">
+          <ViewToggle to="room" />
+          <a href="#galleries" className="hbtn flat-map">
+            Map
+          </a>
+        </div>
       </header>
       <h1>{g.name}</h1>
       <p className="sub">
@@ -50,7 +56,7 @@ export default function FlatGallery({ gallery: g }: { gallery: Gallery }) {
       ))}
       {!works.length && <p>This gallery is being installed. Check back soon.</p>}
 
-      <nav className="flat-nav" aria-label="Galleries">
+      <nav className="flat-nav" id="galleries" tabIndex={-1} aria-label="Galleries">
         <h2>Galleries</h2>
         <ul>
           {GALLERIES.map((o) => (

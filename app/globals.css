@@ -1307,6 +1307,36 @@ html[data-view="list"] .flat-work .fr {
   margin-bottom: 40px;
 }
 
+/* the phone view's header buttons: Room view (desktop list view only) and Map, which jumps to
+   the gallery and archive list at the foot of the page */
+.flat-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.flat-map {
+  text-decoration: none;
+  color: inherit;
+}
+
+html:has(.flat-nav) {
+  scroll-behavior: smooth;
+}
+
+.flat-nav {
+  scroll-margin-top: 16px;
+}
+
+.flat-nav:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(.flat-nav) {
+    scroll-behavior: auto;
+  }
+}
+
 /* "Room view" only where the room can be shown: desktop, in list view */
 .view-room {
   display: none;
