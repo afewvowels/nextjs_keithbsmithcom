@@ -186,7 +186,7 @@ export default function Museum({ slug }: { slug: string }) {
       </div>
       <div className="crisp" ref={crispRef} aria-hidden="true" />
       <div className="fade on" ref={fadeRef} />
-      <p className="hint">Move the mouse to look around · click a work to view it</p>
+      <p className="hint">Move the mouse to look around · click a work to play it or read about it</p>
 
       <aside
         ref={panelRef}

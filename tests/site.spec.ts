@@ -462,6 +462,46 @@ test("clicking a work you're looking at plays it", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("one click on a work that plays starts it, and closing it leaves you at the work with its label", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/ai-playground");
+  await page.getByRole("button", { name: "Cube Guy" }).first().click({ force: true });
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  await expect(page.locator(".theatre h2")).toHaveText("Cube Guy");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  await expect(panel(page).getByRole("heading", { name: "Cube Guy", level: 2 })).toBeVisible();
+  /* Previous/Next only walk round the room, they don't start every game they pass */
+  await panel(page).getByRole("button", { name: "Next work" }).click();
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("one click on a work that doesn't play walks up to its label", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/games-and-mods");
+  await page.getByRole("button", { name: "WePlay" }).first().click({ force: true });
+  await expect(panel(page).getByRole("heading", { name: "WePlay", level: 2 })).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  expect(errors).toEqual([]);
+});
+
+test("one click on a web project previews the site, with a link to open it in its own tab", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.route(/lowerpemmican\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<h1>Lower Pemmican</h1>" }));
+  await page.goto("/galleries/web-projects");
+  await page.getByRole("button", { name: "Lower Pemmican" }).first().click({ force: true });
+  /* the camera walks up to it first, then the screening room opens */
+  await expect(page.locator(".theatre")).not.toHaveClass(/on/);
+  await expect(page.locator(".theatre")).toHaveClass(/on/);
+  await expect(page.locator(".theatre iframe")).toHaveAttribute("src", "https://lowerpemmican.com");
+  await expect(page.locator(".theatre").getByRole("link", { name: /Open in a new tab/ })).toHaveAttribute("href", "https://lowerpemmican.com");
+  await page.locator(".theatre").getByRole("button", { name: "Close" }).click();
+  await expect(panel(page).getByRole("button", { name: "▶ Preview site" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 /* ---------- the archives ---------- */
 
 test("a gallery's back door leads to its archive, and its door leads back", async ({ page }) => {
@@ -996,13 +1036,17 @@ test("on phones, long labels fold to a few lines with Read more", async ({ page 
   expect(await text.evaluate((e) => e.clientHeight)).toBeGreaterThan(folded);
 });
 
-test("Web Projects hangs Utopia* and Lower Pemmican, each linking to its site", async ({ page }) => {
+test("Web Projects hangs Utopia*, Lower Pemmican and Cats, Dogs & Frogs, each linking to its site", async ({ page }) => {
   await page.goto("/galleries/web-projects#utopia-galaxy");
   await expect(panel(page).getByRole("heading", { name: "Utopia*", level: 2 })).toBeVisible();
   await expect(panel(page).getByRole("link", { name: /utopiagalaxy\.com/ })).toHaveAttribute("href", "https://utopiagalaxy.com");
   await page.goto("/galleries/web-projects#lower-pemmican");
   await expect(panel(page).getByRole("heading", { name: "Lower Pemmican", level: 2 })).toBeVisible();
   await expect(panel(page).getByRole("link", { name: /lowerpemmican\.com/ })).toHaveAttribute("href", "https://lowerpemmican.com");
+  await page.goto("/galleries/web-projects#cats-dogs-frogs");
+  await expect(panel(page).getByRole("heading", { name: "Cats, Dogs & Frogs", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /catsdogsandfrogs\.com/ })).toHaveAttribute("href", "https://www.catsdogsandfrogs.com");
+  await expect(panel(page).getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", "https://github.com/afewvowels/nextjs_cats_dogs_frogs");
 });
 
 test("on phones, the Map button at the top jumps to the gallery and archive list", async ({ page }) => {

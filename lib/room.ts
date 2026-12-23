@@ -29,7 +29,7 @@ export type RoomOptions = {
   onDoor: () => void;
   /** The gallery's title over the doorway: opens the map */
   onSign?: () => void;
-  /** The work being looked at was clicked again, and it has a `play`: open it */
+  /** A work with a `play` was clicked and the camera has walked up to it: open it */
   onPlay?: (slot: number) => void;
 };
 
@@ -61,6 +61,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
   const n = slotCount(g);
   let G: Geo = geom();
   let focus = -1;
+  /** a work clicked to play while the camera walks up to it: it plays on arrival */
+  let pendingPlay = -1;
   let mx = 0, my = 0, ox = 0, oy = 0;
   /** Zoomed in: where the vanishing point goes (% from centre), so the work is seen head-on */
   let focusOx = 0;
@@ -268,8 +270,8 @@ export function createRoom(o: RoomOptions): RoomHandle {
     }
     room.classList.remove("hide-left", "hide-right");
     root.dataset.fw = focus < 0 ? "" : SLOTS[focus].wall;
-    /* the work being looked at: clicking it again plays it, if it plays (otherwise its
-       pointer goes back to an arrow, except on a snowglobe, which shakes) */
+    /* the work being looked at: clicking it plays it, if it plays (otherwise its pointer goes
+       back to an arrow, except on a snowglobe, which shakes) */
     root.dataset.play = focus >= 0 && workAt(g, focus)?.play ? "1" : "";
     room.querySelectorAll<HTMLElement>("[data-i]").forEach((el) => el.classList.toggle("here", Number(el.dataset.i) === focus));
     /* a side-wall snowglobe turns to face the camera coming up to it, and back again after */
@@ -359,6 +361,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
     crispTimer = window.setTimeout(() => {
       crisp.innerHTML = onPlinth ? globeFor(i, `crisp-${i}`) : `<svg viewBox="0 0 100 100" aria-hidden="true">${ART[w!.art] ?? ""}</svg>`;
       crisp.classList.add("on");
+      /* the camera has arrived: a work clicked to play starts now */
+      if (pendingPlay === i) {
+        pendingPlay = -1;
+        o.onPlay?.(i);
+      }
       if (onPlinth) {
         room.querySelector(`.globe[data-i="${i}"]`)?.classList.add("under");
         shakeTimer = window.setTimeout(shake, 400);
@@ -374,19 +381,26 @@ export function createRoom(o: RoomOptions): RoomHandle {
     crisp.classList.add("shake");
   }
 
-  function open(i: number) {
+  /** Walk up to work i. clicked: the visitor clicked it (or pressed Enter on it), so a work
+      that plays opens in the screening room as soon as the camera has walked up to it (at
+      once if it's already there), leaving its label open behind it for when it's closed.
+      Previous/Next and links only walk up. */
+  function open(i: number, clicked = false) {
     if (i < 0 || i >= n) return;
-    /* clicking the work you're already looking at plays it, if it plays; a snowglobe that
-       doesn't shakes again */
-    if (i === focus && crisp.classList.contains("on")) {
-      if (workAt(g, i)?.play && o.onPlay) {
-        o.onPlay(i);
+    const plays = !!workAt(g, i)?.play && !!o.onPlay;
+    const there = i === focus && crisp.classList.contains("on");
+    if (clicked && plays) {
+      if (there) {
+        pendingPlay = -1;
+        o.onPlay!(i);
         return;
       }
-      if (isPlinth(g, i)) {
-        shake();
-        return;
-      }
+      pendingPlay = i;   /* played when the camera arrives (showCrisp) */
+    } else if (i !== pendingPlay) pendingPlay = -1;
+    if (there || (i === focus && clicked)) {
+      /* already there (or on the way): a snowglobe that doesn't play shakes again */
+      if (there && clicked && !plays && isPlinth(g, i)) shake();
+      return;
     }
     focus = i;
     root.classList.add("focused");
@@ -396,6 +410,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
   }
 
   function close() {
+    pendingPlay = -1;
     if (focus < 0) return;
     const el = room.querySelector<HTMLElement>(`button[data-i="${focus}"],[tabindex][data-i="${focus}"]`);
     window.clearTimeout(crispTimer);
@@ -445,7 +460,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
     const slot = t.closest<HTMLElement>("[data-i]");
     if (slot) {
       e.stopPropagation();
-      open(Number(slot.dataset.i));
+      open(Number(slot.dataset.i), true);
     }
   };
   const onRoomKey = (e: KeyboardEvent) => {

@@ -54,13 +54,20 @@ export default function Theatre() {
       }}
     >
       {play && (
-        <div className="screen">
+        <div className={play.site ? "screen site" : "screen"}>
           <header>
             <h2>{play.title}</h2>
             {play.needs && (
               <p>
                 {play.needs} <span className="esc">Esc to leave.</span>
               </p>
+            )}
+            {/* a website: it's only a preview here, so offer the real thing */}
+            {play.site && (
+              <a className="hbtn" href={play.src} target="_blank" rel="noopener" aria-label="Open in a new tab">
+                <span className="lg">Open in a new tab ↗</span>
+                <span className="sm">Open ↗</span>
+              </a>
             )}
             <button type="button" className="hbtn" onClick={closePlay}>
               Close
@@ -71,6 +78,7 @@ export default function Theatre() {
             src={play.src}
             title={play.title}
             allow="fullscreen"
+            referrerPolicy={play.site ? "strict-origin-when-cross-origin" : undefined}
             onLoad={() => frameRef.current?.contentWindow?.focus()}
           />
         </div>

@@ -1193,6 +1193,20 @@ button.tag:focus-visible {
   background: #314d79;
 }
 
+/* a website preview: white while it loads, and its "Open in a new tab" link sits by Close */
+.screen.site iframe {
+  background: #fff;
+}
+
+.screen header a.hbtn {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.screen header a.hbtn .sm {
+  display: none;
+}
+
 /* No scrolling the list behind a game */
 html.playing,
 html.playing body {
@@ -1232,6 +1246,14 @@ html.playing body {
   /* the instructions are on the label, and there's no Escape key */
   .screen header p {
     display: none;
+  }
+
+  .screen header a.hbtn .lg {
+    display: none;
+  }
+
+  .screen header a.hbtn .sm {
+    display: inline;
   }
 
   .screen iframe {
