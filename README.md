@@ -44,6 +44,7 @@ In the room, Shatter is sealed in a snowglobe, and the other three stand on thei
 - **Utopia\***: [utopiagalaxy.com](https://utopiagalaxy.com), the shared universe for AI-made shows: a front page, a galaxy map you can pan, zoom and search, and a wiki whose facts are tagged setting, draft, canon, rumor or retconned (repo `nextjs_utopia_galaxy_com`)
 - **Lower Pemmican**: [lowerpemmican.com](https://lowerpemmican.com), the website of a fictional river town in old steel country and the setting for AI-written news, talk radio and a sitcom (repo `nextjs_lower_pemmican_com`)
 - **Cats, Dogs & Frogs**: [catsdogsandfrogs.com](https://www.catsdogsandfrogs.com), Keith's card game for e-ink cards played in the browser, against the computer or watching it play itself; three factions of ten cards, art dithered to black and white ([nextjs_cats_dogs_frogs](https://github.com/afewvowels/nextjs_cats_dogs_frogs))
+- **Mayan Long Count**: [mayanlongcount.com](https://mayanlongcount.com), today's Long Count and a live clock in stacked Maya numerals (dot, bar, shell) drawn as wobbly pen-and-ink SVG, with carries animated, a date converter and a full-screen wall mode ([nextjs_mayan_long_count](https://github.com/afewvowels/nextjs_mayan_long_count))
 
 ## Built with
 

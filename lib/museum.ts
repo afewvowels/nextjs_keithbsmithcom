@@ -724,6 +724,24 @@ export const WORKS: Record<string, Work> = {
       { label: "Code on GitHub", href: "https://github.com/afewvowels/nextjs_cats_dogs_frogs" },
     ],
   },
+  "mayan-long-count": {
+    id: "mayan-long-count",
+    title: "Mayan Long Count",
+    catalogue: "nextjs_mayan_long_count · mayanlongcount.com",
+    medium: "2026 · Next.js on Vercel and TypeScript, the numerals drawn in code as SVG; dates by the GMT correlation (584283)",
+    art: "longcount",
+    tag: "Website, calendar and clock",
+    label: [
+      "Today's date in the Long Count, the running tally of days the Classic Maya carved on their monuments. December 23, 2026 is 13.0.14.3.15: thirteen baktuns, no katuns, fourteen tuns, three uinals and fifteen days since the count began in August 3114 BC. Each place is a stacked numeral, the highest on top, where a dot is one, a bar is five and a shell is zero, one of the earliest true zeros anywhere. Beside it are the day's names in the 260-day and 365-day calendars, with their signs traced from Sylvanus Morley's drawings of 1915.",
+      "Under it runs a clock in the same numerals: the hours and minutes, the day cut into twentieths of twentieths, or the seconds since 1970 in pure base twenty, eight digits tall. When a digit passes nineteen it collapses into a shell and a dot drops onto the place above, so the clock teaches carrying just by running. It is all drawn to look like a pen-and-ink plate from an old textbook, wobbling a little like a cartoon, with captions for each number, a converter for any date, a chalkboard theme and a full-screen wall mode for a spare tablet or monitor. Calendar wheels and a mossy jungle version are still to come.",
+    ],
+    play: { src: "https://mayanlongcount.com", title: "Mayan Long Count", needs: "The site, live: today's date and the clock.", site: true },
+    links: [
+      { label: "mayanlongcount.com", href: "https://mayanlongcount.com" },
+      { label: "Wall clock (Unix time)", href: "https://mayanlongcount.com/wall?show=unix" },
+      { label: "Code on GitHub", href: "https://github.com/afewvowels/nextjs_mayan_long_count" },
+    ],
+  },
 };
 
 /** The galleries as hung by hand. GALLERIES, below, is what's on the walls today */
@@ -765,7 +783,7 @@ const HUNG: Gallery[] = [
     number: "04",
     name: "Web Projects",
     summary: "Experiments that live on the internet.",
-    works: [null, null, "utopia-galaxy", "lower-pemmican", "cats-dogs-frogs", null],
+    works: [null, null, "utopia-galaxy", "lower-pemmican", "cats-dogs-frogs", "mayan-long-count"],
     plan: { x: 310, y: 175, w: 270, h: 132 },
   },
 ];

@@ -1036,7 +1036,7 @@ test("on phones, long labels fold to a few lines with Read more", async ({ page 
   expect(await text.evaluate((e) => e.clientHeight)).toBeGreaterThan(folded);
 });
 
-test("Web Projects hangs Utopia*, Lower Pemmican and Cats, Dogs & Frogs, each linking to its site", async ({ page }) => {
+test("Web Projects hangs Utopia*, Lower Pemmican, Cats, Dogs & Frogs and the Mayan Long Count, each linking to its site", async ({ page }) => {
   await page.goto("/galleries/web-projects#utopia-galaxy");
   await expect(panel(page).getByRole("heading", { name: "Utopia*", level: 2 })).toBeVisible();
   await expect(panel(page).getByRole("link", { name: /utopiagalaxy\.com/ })).toHaveAttribute("href", "https://utopiagalaxy.com");
@@ -1047,6 +1047,10 @@ test("Web Projects hangs Utopia*, Lower Pemmican and Cats, Dogs & Frogs, each li
   await expect(panel(page).getByRole("heading", { name: "Cats, Dogs & Frogs", level: 2 })).toBeVisible();
   await expect(panel(page).getByRole("link", { name: /catsdogsandfrogs\.com/ })).toHaveAttribute("href", "https://www.catsdogsandfrogs.com");
   await expect(panel(page).getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", "https://github.com/afewvowels/nextjs_cats_dogs_frogs");
+  await page.goto("/galleries/web-projects#mayan-long-count");
+  await expect(panel(page).getByRole("heading", { name: "Mayan Long Count", level: 2 })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /mayanlongcount\.com/ })).toHaveAttribute("href", "https://mayanlongcount.com");
+  await expect(panel(page).getByRole("link", { name: "Code on GitHub" })).toHaveAttribute("href", "https://github.com/afewvowels/nextjs_mayan_long_count");
 });
 
 test("on phones, the Map button at the top jumps to the gallery and archive list", async ({ page }) => {
