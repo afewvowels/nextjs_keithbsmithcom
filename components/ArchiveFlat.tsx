@@ -90,6 +90,9 @@ export default function ArchiveFlat({ gallery: g }: { gallery: Gallery }) {
               )}
             </li>
           ))}
+          <li className="nav-office">
+            <Link href="/about">The office · About &amp; contact</Link>
+          </li>
         </ul>
       </nav>
     </div>

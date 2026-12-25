@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { KeyboardEvent } from "react";
 import { GALLERIES, archivedIn, worksIn } from "@/lib/museum";
 
@@ -8,7 +9,8 @@ const ARCHIVE_H = 40;
 
 /**
  * The museum map: each gallery from its `plan` in lib/museum.ts, with its archive attached
- * behind it (the strip along the top, through the gallery's back door).
+ * behind it (the strip along the top, through the gallery's back door), and the office along
+ * the bottom: the About page, with the contact form.
  */
 export default function FloorPlan({
   current,
@@ -30,8 +32,8 @@ export default function FloorPlan({
   });
 
   return (
-    <svg className="plan" viewBox="0 0 600 330" role="group" aria-label="Galleries and their archives">
-      <rect className="plan-walls" x="8" y="8" width="584" height="314" />
+    <svg className="plan" viewBox="0 0 600 392" role="group" aria-label="Galleries, their archives, and the office">
+      <rect className="plan-walls" x="8" y="8" width="584" height="376" />
       {GALLERIES.map((g, i) => {
         const r = g.plan, n = worksIn(g).length, stored = archivedIn(g).length;
         const y = r.y + ARCHIVE_H, h = r.h - ARCHIVE_H;
@@ -71,6 +73,19 @@ export default function FloorPlan({
           </g>
         );
       })}
+      {/* the office: who made all this, and how to reach him */}
+      <Link href="/about" className="rm office" aria-label="The office: about Keith B. Smith, and contact">
+        <rect x="20" y="322" width="560" height="50" />
+        <text className="n" x="36" y="342">
+          THE OFFICE
+        </text>
+        <text className="t" x="36" y="362">
+          About &amp; contact
+        </text>
+        <text className="s" x="564" y="352" textAnchor="end">
+          Who made all this, and how to reach him
+        </text>
+      </Link>
     </svg>
   );
 }

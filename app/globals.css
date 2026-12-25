@@ -1562,6 +1562,225 @@ html[data-view="list"] .view-room {
   margin: 0;
 }
 
+/* ---------- the office on the floor plan: the About page ---------- */
+
+.plan .office {
+  text-decoration: none;
+}
+
+.plan .office:focus-visible rect {
+  fill: #fff3ef;
+}
+
+.flat-nav .nav-office {
+  margin-top: 0.75rem;
+}
+
+/* ---------- About & contact (app/about/page.tsx) ---------- */
+
+.about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.about-head .hbtn {
+  text-decoration: none;
+}
+
+.about-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: center;
+  padding: 2.5rem 0 2rem;
+}
+
+.about-text {
+  max-width: var(--measure);
+}
+
+.about-text h1 {
+  font-size: clamp(2rem, 4vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  margin: 0 0 1.25rem;
+}
+
+.about-lede {
+  font-size: 1.15rem;
+  line-height: 1.45;
+}
+
+.about-desk {
+  width: 100%;
+  max-width: 24rem;
+  height: auto;
+  justify-self: center;
+}
+
+.desk-bell {
+  fill: #e9dfc4;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.desk-sign {
+  fill: var(--frame);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.desk-sign-t {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  fill: var(--ink);
+}
+
+.desk-sign-s {
+  font-size: 10px;
+  fill: var(--muted);
+}
+
+.about-contact {
+  padding: 1rem 0 2rem;
+  scroll-margin-top: 1.5rem;
+}
+
+.about-card {
+  max-width: var(--measure);
+  background: var(--frame);
+  border: 1px solid var(--ink);
+  padding: 1.75rem 1.75rem 1.25rem;
+}
+
+.about-card h2 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.about-note {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.contact label {
+  display: block;
+  margin: 0 0 1rem;
+}
+
+.contact label > span {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 0.3rem;
+}
+
+.contact label em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.contact input,
+.contact textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  padding: 0.55rem 0.65rem;
+}
+
+.contact textarea {
+  resize: vertical;
+  min-height: 9rem;
+}
+
+.contact input:focus-visible,
+.contact textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* the robots' field: off the page, but not display:none, which some robots skip */
+.contact .contact-trap {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.contact-foot {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.send-btn {
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  padding: 0.65rem 1.6rem;
+  cursor: pointer;
+}
+
+.send-btn:hover {
+  background: #8a2e22;
+}
+
+.send-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.send-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.contact-count {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.contact-status {
+  min-height: 1.5em;
+  margin: 0.9rem 0 0;
+  font-size: 0.95rem;
+}
+
+.contact-status:focus {
+  outline: none;
+}
+
+.contact-status.bad {
+  color: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .about-intro {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    padding-top: 0.5rem;
+  }
+
+  .about-desk {
+    max-width: 16rem;
+    order: -1;
+  }
+
+  .about-card {
+    padding: 1.25rem 1.1rem 1rem;
+  }
+}
+
 /* ---------- 404: the empty plinth ---------- */
 
 .nf {

@@ -502,6 +502,56 @@ test("one click on a web project previews the site, with a link to open it in it
   expect(errors).toEqual([]);
 });
 
+test("the floor plan has the office, which is the About page with a contact form", async ({ page }) => {
+  const errors = watchForErrors(page);
+  await page.goto("/galleries/web-projects");
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  const office = page.getByRole("link", { name: /The office/ });
+  await expect(office).toHaveAttribute("href", "/about");
+  await office.click();
+  await expect(page).toHaveURL(/\/about$/);
+  await expect(page.getByRole("heading", { name: "Keith B. Smith", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Contact", level: 2 })).toBeVisible();
+
+  /* the message goes to the API (answered here, so a test never sends anything to Telegram) */
+  let posted = "";
+  await page.route("**/api/contact", async (route) => {
+    posted = route.request().postData() ?? "";
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("status")).toHaveText("Write a message first.");
+  await page.getByLabel("Your name").fill("A visitor");
+  await page.getByLabel("Message").fill("Hello from the tests");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Sent\. Thank you/);
+  expect(posted).toContain("Hello from the tests");
+  await expect(page.getByLabel("Message")).toHaveValue("");
+  expect(errors).toEqual([]);
+});
+
+test("the contact API turns away an empty message, and humours robots without sending", async ({ request }) => {
+  const empty = await request.post("/api/contact", { headers: { Accept: "application/json" }, multipart: { message: "  " } });
+  expect(empty.status()).toBe(400);
+  expect(await empty.json()).toEqual({ ok: false, error: "empty" });
+  /* the hidden field filled in: told it worked, but nothing is sent */
+  const robot = await request.post("/api/contact", {
+    headers: { Accept: "application/json" },
+    multipart: { message: "buy now", website: "http://spam.example" },
+  });
+  expect(await robot.json()).toEqual({ ok: true });
+  /* without JavaScript, the form post comes back to the About page */
+  const plain = await request.post("/api/contact", { multipart: { message: "" }, maxRedirects: 0 });
+  expect(plain.status()).toBe(303);
+  expect(plain.headers()["location"]).toContain("/about?error=empty");
+});
+
+test("phones reach the About page from the gallery list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/galleries/web-projects");
+  await expect(page.locator(".flat-nav").getByRole("link", { name: /About & contact/ })).toHaveAttribute("href", "/about");
+});
+
 /* ---------- the archives ---------- */
 
 test("a gallery's back door leads to its archive, and its door leads back", async ({ page }) => {
@@ -936,6 +986,7 @@ test("the sitemap lists every gallery and its archive, and robots.txt points to 
   expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/games-and-mods</loc>");
   expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/ai-playground/archive</loc>");
   expect(sitemap).toContain("<loc>https://keithbsmith.com/galleries/games-and-mods/archive</loc>");
+  expect(sitemap).toContain("<loc>https://keithbsmith.com/about</loc>");
   const robots = await (await request.get("/robots.txt")).text();
   expect(robots).toContain("Sitemap: https://keithbsmith.com/sitemap.xml");
 });

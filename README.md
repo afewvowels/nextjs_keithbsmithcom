@@ -76,7 +76,10 @@ npm run dev                        # http://localhost:3000
 | `components/Museum.tsx` | Mounts the room and adds the header, label panel, map and screening room |
 | `components/Placard.tsx` | The flat phone view of a gallery (also what search engines read) |
 | `components/Archive.tsx`, `components/ArchiveFlat.tsx` | An archive's room, list panel and framed preview, and its phone view |
-| `components/FloorPlan.tsx` | The map: each gallery with its archive behind it |
+| `components/FloorPlan.tsx` | The map: each gallery with its archive behind it, and the office (the About page) along the bottom |
+| `app/about/page.tsx`, `components/ContactForm.tsx` | The office: about Keith, and the contact form |
+| `app/api/contact/route.ts` | Sends contact form messages to Keith on Telegram |
+| `scripts/telegram.mjs` | Connects the contact form to Telegram (see "The contact form") |
 | `app/not-found.tsx` | The 404: an empty plinth with the error standing on it |
 | `public/games/` | Playable works, each one self-contained `index.html` |
 | `games-src/` | Sources and build scripts for the playable works |
@@ -116,6 +119,25 @@ This runs `next build` and then the Playwright tests in `tests/`. It always ends
 - `SKIP_BUILD=1 npm test` reuses an existing build.
 - `BASE_URL=https://<preview>.vercel.app npm test` tests a Vercel preview deploy instead.
 - The build is pinned to the AI Playground rotation's first day (`MUSEUM_DAY=2026-12-07`), so the tests always see the same walls. A deployed site hangs that day's rotation, so a few room tests can fail against `BASE_URL` on other days.
+
+## The contact form
+
+The About page's form posts to `/api/contact`, which sends each message to Keith through a Telegram bot. It
+needs two settings, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`; without them the form says it isn't connected
+yet and nothing is sent. To connect it:
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and pick a name and a username ending in `bot`. It
+   replies with the bot's token. Keep it secret.
+2. Open the new bot in Telegram, press **Start**, and send it any message.
+3. From the repo: `node scripts/telegram.mjs <token>`. It checks the token, finds your chat with the bot,
+   and saves both settings to `.env.local` (ignored by git).
+4. `node scripts/telegram.mjs test` sends you a test message.
+5. In Vercel, add the same two under the project's Settings → Environment Variables (Production), and
+   redeploy.
+
+Robots are turned away by a hidden field and a minimum time on the page, and each address can send at most
+five messages in ten minutes. The tests never send anything: they answer `/api/contact` themselves, or only
+post messages it turns away.
 
 ## Deploying
 
