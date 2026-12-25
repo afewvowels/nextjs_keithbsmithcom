@@ -1572,10 +1572,6 @@ html[data-view="list"] .view-room {
   fill: #fff3ef;
 }
 
-.flat-nav .nav-office {
-  margin-top: 0.75rem;
-}
-
 /* ---------- About & contact (app/about/page.tsx) ---------- */
 
 .about-head {

@@ -43,10 +43,8 @@ export default async function About({ searchParams }: { searchParams: Promise<{ 
             </p>
             <p>
               He studied studio art and art history at Colgate, where he made video art and took film and media
-              courses. He spent two and a half years at Blausen Medical in Houston, lighting and animating 3D medical
-              animations in 3ds Max. In New York he did social media work for Discovery Channel at VaynerMedia, and he
-              spent a few years designing social media ads. He also studied computer science at Youngstown State. C++
-              was his first language, and he still likes the curly brackets.
+              courses, and later studied computer science at Youngstown State. C++ was his first language, and he
+              still likes the curly brackets.
             </p>
             <p>
               The museum itself is a line drawing you can stand inside: each gallery is a room built in CSS, the works
