@@ -12,7 +12,7 @@ import { cloudSvg } from "./cloud";
 import { flameSvg } from "./flame";
 import { globeSvg } from "./globe";
 import { waterSvg } from "./water";
-import { SLOTS, isPlinth, slotCount, workAt, type Gallery } from "./museum";
+import { GALLERIES, SLOTS, isPlinth, slotCount, workAt, type Gallery } from "./museum";
 
 export type RoomOptions = {
   /** Gets the "focused" class and data-fw (the wall being looked at) */
@@ -27,6 +27,8 @@ export type RoomOptions = {
   onOpen: (slot: number) => void;
   onClose: () => void;
   onDoor: () => void;
+  /** A side doorway: -1 the left one (the previous gallery), 1 the right one (the next) */
+  onSide?: (dir: -1 | 1) => void;
   /** The gallery's title over the doorway: opens the map */
   onSign?: () => void;
   /** A work with a `play` was clicked and the camera has walked up to it: open it */
@@ -38,14 +40,22 @@ export type RoomHandle = {
   close: () => void;
   step: (dir: number) => void;
   walkOut: (done: () => void) => void;
+  /** Turn to the doorway on that side and step through it */
+  walkSide: (dir: -1 | 1, done: () => void) => void;
   destroy: () => void;
 };
 
-type Geo = { W: number; H: number; D: number; P: number; fs: number; y0: number; bx: number; fx: number };
+type Geo = { W: number; H: number; D: number; P: number; fs: number; y0: number; bx: number; fx: number; X: number };
 
 /** Below this width the doorway (to the gallery's archive) is hidden; the Map button reaches it */
 export const DOOR_MIN_WIDTH = 900;
 const SHADE = "60,52,40";
+
+/** The archive door's handle: a round rose and a plain straight lever pointing toward the hinge */
+const LEVER = `<svg class="lever" viewBox="0 0 44 20" aria-hidden="true">
+  <rect x="5" y="8" width="29" height="4" rx="2" fill="#fbfaf6" stroke="#2a2825" stroke-width="1.1"/>
+  <circle cx="34" cy="10" r="5.6" fill="#fbfaf6" stroke="#2a2825" stroke-width="1.1"/>
+</svg>`;
 
 const px = (v: number) => v.toFixed(1) + "px";
 const esc = (s: string) =>
@@ -78,7 +88,11 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
   function geom(): Geo {
     const W = window.innerWidth, H = window.innerHeight;
-    return { W, H, D: W * 0.95, P: W * 0.72, fs: Math.min(W * 0.15, H * 0.27), y0: -H * 0.06, bx: W * 0.27, fx: W * 0.33 };
+    /* X: how far the side walls, floor and ceiling carry on past the front of the view (z > 0).
+       Out of sight at rest; there so the side doorways can sit half off the screen's edge, and
+       so turning toward one shows wall, not the space outside the room. */
+    const D = W * 0.95;
+    return { W, H, D, P: W * 0.72, fs: Math.min(W * 0.15, H * 0.27), y0: -H * 0.06, bx: W * 0.27, fx: W * 0.33, X: D * 0.4 };
   }
   const PL = () => ({ pw: G.W * 0.1, ph: G.H * 0.46, gap: G.W * 0.025 });
   const FLOOR = () => ({ pw: G.W * 0.085, ph: G.H * 0.26, x: G.W * 0.15, z: -G.D * 0.45 });
@@ -193,18 +207,37 @@ export function createRoom(o: RoomOptions): RoomHandle {
       <ellipse cx="20" cy="33" rx="7" ry="2.4" fill="#fff4cf" stroke="#2a2825" stroke-width="1.5"/></g></svg></div>`;
   }
 
+  /** The galleries either side, through the side doorways: the four rooms loop (01's left is 04) */
+  const at = GALLERIES.indexOf(g);
+  const beside = (dir: -1 | 1) => (at < 0 ? null : GALLERIES[(at + dir + GALLERIES.length) % GALLERIES.length]);
+
+  /** An open doorway at the front end of a side wall, straddling the front of the view, so
+      the screen's edge cuts it about in half. Its plaque sits over the half in view. On the
+      left wall local x runs from the extension's front (0) to the back (X + D); on the right
+      wall from the back (0) to the extension's front (D + X). The view's front is at X / D. */
+  function sideDoor(dir: -1 | 1) {
+    const to = beside(dir);
+    if (!to) return "";
+    const { H, D, X, fs } = G, dw = D * 0.15, dh = H * 0.6, out = dw * 0.45, seen = dw - out;
+    const doorX = dir < 0 ? X - out : D - seen;
+    const signX = dir < 0 ? X : D - seen;
+    const label = `Doorway to Gallery ${esc(to.number)}, ${esc(to.name)}`;
+    return `<button type="button" class="door side-door" data-side="${dir}" aria-label="${label}" style="left:${px(doorX)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"></button>
+      <button type="button" class="lintel" data-side="${dir}" aria-hidden="true" tabindex="-1" style="left:${px(signX)};width:${px(seen)};top:${px(H - dh - fs * 0.34)};font-size:${px(fs * 0.055)}"><small>GALLERY ${esc(to.number)}</small>${esc(to.name)}</button>`;
+  }
+
   function build() {
     G = geom();
-    const { W, H, D, P, fs, y0, bx } = G;
+    const { W, H, D, P, fs, y0, bx, X } = G;
     scene.style.perspective = px(P);
     /* no line along the foot of the walls: it ran straight across the doorway. baseH still sets
        where the title sits. */
     const baseH = H * 0.03, base = "";
 
-    let back = "", left = "", right = "";
+    let back = "", left = sideDoor(-1), right = sideDoor(1);
     SLOTS.slice(0, 6).forEach((s, i) => {
       if (s.wall === "back") back += hang(i, W / 2 + s.x * bx, H / 2 + y0);
-      if (s.wall === "left") left += hang(i, s.f * D, H / 2 + y0);
+      if (s.wall === "left") left += hang(i, X + s.f * D, H / 2 + y0);
       if (s.wall === "right") right += hang(i, (1 - s.f) * D, H / 2 + y0);
     });
 
@@ -213,13 +246,15 @@ export function createRoom(o: RoomOptions): RoomHandle {
     back += `<button type="button" class="sign" data-sign aria-label="Gallery ${esc(g.number)}, ${esc(g.name)}: open the map" style="left:${px(W / 2 - dw)};width:${px(dw * 2)};top:${px(H - baseH - dh - fs * 0.42)};font-size:${px(fs * 0.1)}">
         <small style="font-size:${px(fs * 0.055)}">GALLERY ${esc(g.number)}</small>${esc(g.name)}</button>`;
     if (door) {
-      back += `<button class="door" data-door aria-label="Doorway to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"></button>`;
+      /* a flat door, white like the walls, with an office lever handle: it swings away into the
+         archive when clicked (see openDoor), and a crack on hover */
+      back += `<button class="door archive-door" data-door aria-label="Door to the archive of Gallery ${esc(g.number)}" style="left:${px(W / 2 - dw / 2)};top:${px(H - dh)};width:${px(dw)};height:${px(dh)}"><span class="leaf" aria-hidden="true">${LEVER}</span></button>`;
       /* a room plaque beside the doorway, level with its top, pointing at it (also a way through) */
       back += `<button type="button" class="door-sign" data-door aria-hidden="true" tabindex="-1" style="left:${px(W / 2 + dw / 2 + fs * 0.1)};top:${px(H - dh)};font-size:${px(fs * 0.055)}">← ARCHIVE</button>`;
     }
 
     /* Tracks stop short of the far wall; cans hang from them, aimed at the nearer wall */
-    const rails = [0.3, 0.7].map((f) => `<div class="rail" style="left:${px(W * f)};height:${px(D * 0.8)}"></div>`).join("");
+    const rails = [0.3, 0.7].map((f) => `<div class="rail" style="left:${px(W * f)};top:${px(X)};height:${px(D * 0.8)}"></div>`).join("");
     const cans = [0.3, 0.7].map((f) => [0.2, 0.44, 0.68].map((t) => can(W * f - W / 2, -D * t, f > 0.5, `${f}-${t}`)).join("")).join("");
 
     /* Plinths against walls, plus an optional pair on the floor, each with a snowglobe on top
@@ -247,10 +282,10 @@ export function createRoom(o: RoomOptions): RoomHandle {
 
     room.innerHTML =
       face("back", W, H, `translateZ(${px(-D)})`, ao(["top", "bottom", "left", "right"], s) + back + base) +
-      face("left", D, H, `translateX(${px(-W / 2)}) translateZ(${px(-D / 2)}) rotateY(90deg)`, ao(["top", "bottom", "right"], s) + left + base) +
-      face("right", D, H, `translateX(${px(W / 2)}) translateZ(${px(-D / 2)}) rotateY(-90deg)`, ao(["top", "bottom", "left"], s) + right + base) +
-      face("floor", W, D, `translateY(${px(H / 2)}) translateZ(${px(-D / 2)}) rotateX(90deg)`, boards + ao(["left", "right", "top"], s * 0.9) + shadows) +
-      face("ceil", W, D, `translateY(${px(-H / 2)}) translateZ(${px(-D / 2)}) rotateX(-90deg)`, ao(["left", "right", "bottom"], s * 0.7) + rails) +
+      face("left", D + X, H, `translateX(${px(-W / 2)}) translateZ(${px((X - D) / 2)}) rotateY(90deg)`, ao(["top", "bottom", "right"], s) + left + base) +
+      face("right", D + X, H, `translateX(${px(W / 2)}) translateZ(${px((X - D) / 2)}) rotateY(-90deg)`, ao(["top", "bottom", "left"], s) + right + base) +
+      face("floor", W, D + X, `translateY(${px(H / 2)}) translateZ(${px((X - D) / 2)}) rotateX(90deg)`, boards + ao(["left", "right", "top"], s * 0.9) + shadows) +
+      face("ceil", W, D + X, `translateY(${px(-H / 2)}) translateZ(${px((X - D) / 2)}) rotateX(-90deg)`, ao(["left", "right", "bottom"], s * 0.7) + rails) +
       cans +
       plin;
     place(true);
@@ -433,6 +468,34 @@ export function createRoom(o: RoomOptions): RoomHandle {
     timers.push(window.setTimeout(done, reduceMotion ? 50 : 1000));
   }
 
+  /** Turn to face the doorway on that side, step up to it, and fade to the next room */
+  function walkSide(dir: -1 | 1, done: () => void) {
+    close();
+    const { W, D, y0 } = G, mid = D * 0.15 * 0.05; /* the doorway's middle, just inside the view's front */
+    scene.style.transition = reduceMotion ? "none" : `perspective-origin ${MOVE}`;
+    scene.style.perspectiveOrigin = "50% 50%";
+    originPinnedUntil = performance.now() + 5000;
+    room.style.transform = cam([dir * W * 0.3, y0 * 0.3, -mid], dir * 90);
+    /* the plaque sits over the half of the doorway in view; facing it, it slides to its middle */
+    const door = room.querySelector<HTMLElement>(`.side-door[data-side="${dir}"]`);
+    const sign = room.querySelector<HTMLElement>(`.lintel[data-side="${dir}"]`);
+    if (door && sign) {
+      sign.style.left = door.style.left;
+      sign.style.width = door.style.width;
+    }
+    timers.push(window.setTimeout(() => fade.classList.add("on"), reduceMotion ? 0 : 600));
+    timers.push(window.setTimeout(done, reduceMotion ? 50 : 950));
+  }
+
+  /** The archive door swings open, then the camera walks through it */
+  let leaving = false;
+  function openDoor() {
+    if (leaving) return;
+    leaving = true;
+    room.querySelector(".archive-door")?.classList.add("open");
+    timers.push(window.setTimeout(o.onDoor, reduceMotion ? 0 : 420));
+  }
+
   /* ---------- events ---------- */
 
   const onRoomClick = (e: MouseEvent) => {
@@ -454,7 +517,15 @@ export function createRoom(o: RoomOptions): RoomHandle {
     }
     if (t.closest("[data-door]")) {
       e.stopPropagation();
-      o.onDoor();
+      openDoor();
+      return;
+    }
+    const side = t.closest<HTMLElement>("[data-side]");
+    if (side) {
+      e.stopPropagation();
+      if (leaving) return;
+      leaving = true;
+      o.onSide?.(Number(side.dataset.side) < 0 ? -1 : 1);
       return;
     }
     const slot = t.closest<HTMLElement>("[data-i]");
@@ -548,6 +619,7 @@ export function createRoom(o: RoomOptions): RoomHandle {
     close,
     step,
     walkOut,
+    walkSide,
     destroy() {
       cancelAnimationFrame(raf);
       window.clearTimeout(crispTimer);

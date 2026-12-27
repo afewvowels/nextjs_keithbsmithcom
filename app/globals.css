@@ -407,6 +407,88 @@ button.tag:focus-visible {
   box-shadow: 0 0 0 3px var(--accent);
 }
 
+/* The archive door: a flat door, white like the walls, in the gallery's back doorway, with a lever handle. It
+   swings away from you into the archive on its hinge (a crack on hover, wide when clicked). */
+.archive-door {
+  perspective: 900px;
+}
+
+.archive-door .leaf {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #f7f5f0;
+  border: var(--line) solid var(--ink);
+  border-bottom: 0;
+  margin: calc(var(--line) * -1) calc(var(--line) * -1) 0;
+  transform-origin: left center;
+  transition: transform 0.5s cubic-bezier(0.3, 0, 0.2, 1), filter 0.2s;
+}
+
+/* the handle, at the usual height on the latch side, its lever pointing toward the hinge */
+.archive-door .lever {
+  position: absolute;
+  right: 6%;
+  top: 50%;
+  width: 34%;
+  height: auto;
+  overflow: visible;
+}
+
+.archive-door:hover .leaf,
+.archive-door:focus-visible .leaf {
+  transform: rotateY(12deg);
+  filter: brightness(1.03);
+}
+
+.archive-door.open .leaf {
+  transform: rotateY(80deg);
+}
+
+/* A side doorway to the next gallery, at the front end of a side wall, and the plaque over it */
+.side-door {
+  z-index: 1;
+}
+
+.lintel {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: inherit;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  /* slides to the middle of its doorway as the camera turns to face it (lib/room.ts walkSide) */
+  transition: left 0.9s cubic-bezier(0.65, 0, 0.25, 1), width 0.9s cubic-bezier(0.65, 0, 0.25, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lintel {
+    transition: none;
+  }
+}
+
+.lintel small {
+  display: block;
+  font-size: 0.75em;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.lintel:hover {
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive-door .leaf {
+    transition: none;
+  }
+}
+
 .ped {
   /* plinth faces have no 3D children: flattening each with its shading layer keeps
      Chrome's 3D sorting from separating the two when a circle stands across the plinth */

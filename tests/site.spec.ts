@@ -272,7 +272,8 @@ test("the Maze sits on a floor plinth and explores in the screening room", async
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground#maze");
   await expect(panel(page).getByRole("heading", { name: "Maze", level: 2 })).toBeVisible();
-  await expect(page.locator(".room .globe")).toHaveCount(3);
+  /* every wall work here is framed: the only snowglobes are on the two floor plinths */
+  await expect(page.locator(".room .globe")).toHaveCount(2);
   await panel(page).getByRole("button", { name: "▶ Play" }).click();
   await expect(page.locator(".theatre")).toHaveClass(/on/);
   const game = page.frameLocator(".theatre iframe");
@@ -584,12 +585,42 @@ test("the phone note stays out of the way on a desktop, even in list view", asyn
   await expect(page.locator(".phone-note")).toBeHidden();
 });
 
+test("doorways at either side lead to the next galleries, looping round", async ({ page }) => {
+  const errors = watchForErrors(page);
+  /* the doorways straddle the screen's edge, so they're reached the keyboard's way: focus, then Enter */
+  const through = async (name: string) => {
+    await page.getByRole("button", { name }).focus();
+    await page.keyboard.press("Enter");
+  };
+  await page.goto("/");
+  /* Gallery 01's left doorway loops round to 04, its right one leads to 02 */
+  await expect(page.getByRole("button", { name: "Doorway to Gallery 04, Web Projects" })).toBeAttached();
+  await through("Doorway to Gallery 02, Games & Mods");
+  await expect(page).toHaveURL(/\/galleries\/games-and-mods$/);
+  await expect(page.locator(".where")).toHaveText(/Gallery 02/);
+  await through("Doorway to Gallery 01, AI Playground");
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/galleries/web-projects");
+  await through("Doorway to Gallery 01, AI Playground");
+  await expect(page).toHaveURL(/\/$/);
+  expect(errors).toEqual([]);
+});
+
+test("the archive has a closed door, which swings open on the way through", async ({ page }) => {
+  await page.goto("/galleries/games-and-mods");
+  const door = page.getByRole("button", { name: "Door to the archive of Gallery 02" });
+  await expect(door.locator(".leaf")).toBeAttached();
+  await door.click();
+  await expect(door).toHaveClass(/open/);
+  await expect(page).toHaveURL(/\/galleries\/games-and-mods\/archive$/);
+});
+
 /* ---------- the archives ---------- */
 
 test("a gallery's back door leads to its archive, and its door leads back", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/galleries/ai-playground");
-  await page.getByRole("button", { name: "Doorway to the archive of Gallery 01" }).click();
+  await page.getByRole("button", { name: "Door to the archive of Gallery 01" }).click();
   await expect(page).toHaveURL(/\/galleries\/ai-playground\/archive$/);
   await expect(page.locator(".where")).toHaveText(/Gallery 01 · AI Playground · Archive/);
 

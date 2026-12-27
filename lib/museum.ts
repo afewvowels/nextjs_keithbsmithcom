@@ -753,7 +753,6 @@ const HUNG: Gallery[] = [
     summary: "Small agents, trained at home with Unity ML-Agents.",
     /* In the order they were made, oldest first; `rotation` rehangs them daily */
     works: ["chameleon", "cube-guy", "doom-clone", "infinite-road", "parking-lot", "biplane", "maze", "line-follower"],
-    plinths: [2],
     floorPlinths: true,
     archive: ["fingerspell", "lightbulb", "soccer-twos", "frog", "walker", "cipher", "capture-the-flag", "painter", "sailboat", "board-builders"],
     rotation: { from: "2026-12-07" },

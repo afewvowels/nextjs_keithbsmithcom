@@ -81,6 +81,13 @@ export default function Museum({ slug }: { slug: string }) {
           handle.current?.close();
           setMapOpen(true);
         },
+        /* the side doorways lead to the galleries either side; the four rooms loop */
+        onSide: (dir) => {
+          const next = GALLERIES[(current + dir + GALLERIES.length) % GALLERIES.length];
+          const h = handle.current;
+          if (h) h.walkSide(dir, () => router.push(galleryHref(next)));
+          else router.push(galleryHref(next));
+        },
         /* the back door leads to this gallery's archive */
         onDoor: () => {
           const h = handle.current;
