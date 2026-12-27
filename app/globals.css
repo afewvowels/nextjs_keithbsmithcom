@@ -37,6 +37,23 @@ body {
   margin: 0;
 }
 
+/* The arrow everywhere: no text cursor over labels and headings (the text can still be selected).
+   Links and buttons get the hand; only the contact form's boxes get the text cursor. */
+html {
+  cursor: default;
+}
+
+a[href],
+button:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+.contact input,
+.contact textarea {
+  cursor: text;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -1298,6 +1315,69 @@ html.playing body {
 
   .flat {
     display: block;
+  }
+}
+
+/* The note for phone visitors (components/PhoneNote.tsx): only where the phone layout shows */
+.phone-note {
+  display: none;
+}
+
+@media (max-width: 700px), (pointer: coarse) and (max-width: 900px) {
+  .phone-note {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    z-index: 40;
+    padding: 14px 14px 14px 16px;
+    background: var(--frame);
+    border: 1px solid var(--ink);
+    box-shadow: 0 6px 24px rgba(42, 40, 37, 0.16);
+    animation: phone-note-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .phone-note p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .phone-note-ok {
+    flex: none;
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 700;
+    font-size: 14px;
+    padding: 10px 16px;
+    cursor: pointer;
+  }
+
+  .phone-note-ok:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  /* room for it under the last of the list while it's up */
+  body:has(.phone-note) .flat {
+    padding-bottom: 150px;
+  }
+}
+
+@keyframes phone-note-in {
+  from {
+    transform: translateY(calc(100% + 24px));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-note {
+    animation: none;
   }
 }
 

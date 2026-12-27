@@ -17,6 +17,13 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/_vercel/insights/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
   );
+  /* the note for phone visitors starts closed, so it never covers what a test taps
+     (its own test opens a fresh browser) */
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem("museum:phone-note", "seen");
+    } catch {}
+  });
 });
 
 const panel = (page: Page) => page.locator("aside.panel");
@@ -550,6 +557,31 @@ test("phones reach the About page from the gallery list", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/galleries/web-projects");
   await expect(page.locator(".flat-nav").getByRole("link", { name: /About & contact/ })).toHaveAttribute("href", "/about");
+});
+
+test("phones get a note that the museum is a building, and it stays closed once closed", async ({ browser }, info) => {
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.route("**/_vercel/insights/**", (route) => route.fulfill({ status: 200, contentType: "application/javascript", body: "" }));
+  await page.goto("/galleries/web-projects");
+  const note = page.getByRole("complementary", { name: "About visiting on a phone" });
+  await expect(note).toBeVisible();
+  await expect(note).toContainText("laptop or desktop");
+  await note.getByRole("button", { name: "Got it" }).click();
+  await expect(note).toHaveCount(0);
+  await page.reload();
+  await page.waitForTimeout(2000);
+  await expect(note).toHaveCount(0);
+  await context.close();
+});
+
+test("the phone note stays out of the way on a desktop, even in list view", async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem("museum:phone-note"));
+  await page.goto("/galleries/web-projects");
+  await page.waitForTimeout(2000);
+  await expect(page.locator(".phone-note")).toBeHidden();
+  await page.getByRole("button", { name: /Switch to list view/ }).click();
+  await expect(page.locator(".phone-note")).toBeHidden();
 });
 
 /* ---------- the archives ---------- */
