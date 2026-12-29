@@ -24,6 +24,9 @@ function run(step, cmd, args) {
   }
 }
 
+// every playable page needs a meta description and an <h1> for search engines
+run("game pages", "node", ["scripts/game-pages.mjs", "--check"]);
+
 if (!process.env.SKIP_BUILD && !process.env.BASE_URL) {
   run("build", "npx", ["next", "build"]);
 }

@@ -698,6 +698,9 @@ button.tag:focus-visible {
 }
 
 .where {
+  /* the page's <h1> in the room view, looking like the label it always was */
+  margin: 0;
+  font: inherit;
   color: var(--muted);
   cursor: default;   /* still selectable, just no text cursor over a label */
 }

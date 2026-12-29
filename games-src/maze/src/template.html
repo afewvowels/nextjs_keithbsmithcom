@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maze</title>
+<meta name="description" content="A small green cube in a maze it has never seen, with no breadcrumbs. Every maze is new, with a few loops knocked through.">
 <style>
   /* Maze: a trained agent finds its way out of a new maze, with no breadcrumbs. Museum chrome over the maze. */
   :root { --wall: #f6f4ef; --frame: #fdfcf9; --ink: #2a2825; --soft: #4d4a45; --gold: #e0b23a; --blue: #2f7cf6; }
@@ -50,6 +51,7 @@
 </style>
 </head>
 <body>
+<h1 data-museum style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0">Maze</h1>
 <canvas id="maze" tabindex="0" aria-label="Seen from above: a small green cube, driven by a trained agent, finding its way through a maze to a gold gem, leaving a blue trail where it has been, with blue dashes to the next opening it plans to try"></canvas>
 <div class="ui top">
   <div class="plaque"><b>Maze</b><span id="status" aria-live="polite"></span></div>

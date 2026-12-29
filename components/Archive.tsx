@@ -216,9 +216,9 @@ export default function Archive({ slug }: { slug: string }) {
         <Link href="/" className="wordmark">
           Keith B. Smith
         </Link>
-        <span className="where">
+        <h1 className="where">
           Gallery {g.number} · {g.name} · Archive
-        </span>
+        </h1>
         <ViewToggle to="list" />
         <button type="button" className="hbtn" onClick={openMap} aria-haspopup="dialog">
           Map

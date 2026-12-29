@@ -1174,3 +1174,11 @@ test("on phones, the Map button at the top jumps to the gallery and archive list
   await expect(page).toHaveURL(/#galleries$/);
   await expect(page.locator("#galleries")).toBeInViewport();
 });
+
+test("every page has a meta description and a visible h1", async ({ page }) => {
+  for (const path of ["/", "/galleries/games-and-mods", "/galleries/ai-playground/archive", "/about", "/games/maze/index.html"]) {
+    await page.goto(path);
+    await expect(page.locator('meta[name="description"]'), path).toHaveAttribute("content", /\w{3}.{20,}/);
+    await expect(page.locator("h1:visible"), path).toHaveCount(1);
+  }
+});
