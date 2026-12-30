@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import ContactForm from "@/components/ContactForm";
+import PersonJsonLd from "@/components/PersonJsonLd";
 
 export const metadata: Metadata = {
   title: "About & contact",
@@ -18,6 +19,7 @@ export default async function About({ searchParams }: { searchParams: Promise<{ 
   const { sent, error } = await searchParams;
   return (
     <div className="page">
+      <PersonJsonLd />
       <header className="site-header about-head">
         <Link href="/" className="wordmark">
           Keith B. Smith

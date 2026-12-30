@@ -1182,3 +1182,14 @@ test("every page has a meta description and a visible h1", async ({ page }) => {
     await expect(page.locator("h1:visible"), path).toHaveCount(1);
   }
 });
+
+test("home and About pages describe Keith as a Person for search engines", async ({ page }) => {
+  for (const path of ["/", "/about"]) {
+    await page.goto(path);
+    const json = await page.locator('script[type="application/ld+json"]').textContent();
+    const graph = JSON.parse(json ?? "{}")["@graph"];
+    const person = graph.find((n: { "@type": string }) => n["@type"] === "Person");
+    expect(person.name, path).toBe("Keith B. Smith");
+    expect(person.sameAs, path).toContain("https://github.com/afewvowels");
+  }
+});
