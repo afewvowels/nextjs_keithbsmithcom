@@ -30,8 +30,11 @@ export default async function GalleryPage({ params }: Props) {
 
   return (
     <>
-      <Museum slug={gallery.slug} />
-      <FlatGallery gallery={gallery} />
+      {/* one main landmark around both views (room on desktop, list on phones); only one shows at a time */}
+      <main>
+        <Museum slug={gallery.slug} />
+        <FlatGallery gallery={gallery} />
+      </main>
       <Theatre />
       <PhoneNote />
     </>

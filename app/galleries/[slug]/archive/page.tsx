@@ -29,8 +29,11 @@ export default async function ArchivePage({ params }: Props) {
 
   return (
     <>
-      <Archive slug={gallery.slug} />
-      <ArchiveFlat gallery={gallery} />
+      {/* one main landmark around both views (room on desktop, list on phones); only one shows at a time */}
+      <main>
+        <Archive slug={gallery.slug} />
+        <ArchiveFlat gallery={gallery} />
+      </main>
       <Theatre />
       <PhoneNote />
     </>

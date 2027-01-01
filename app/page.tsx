@@ -9,8 +9,11 @@ import { ENTRANCE } from "@/lib/museum";
 export default function Home() {
   return (
     <>
-      <Museum slug={ENTRANCE.slug} />
-      <FlatGallery gallery={ENTRANCE} />
+      {/* one main landmark around both views (room on desktop, list on phones); only one shows at a time */}
+      <main>
+        <Museum slug={ENTRANCE.slug} />
+        <FlatGallery gallery={ENTRANCE} />
+      </main>
       <Theatre />
       <PhoneNote />
       <PersonJsonLd />

@@ -1193,3 +1193,10 @@ test("home and About pages describe Keith as a Person for search engines", async
     expect(person.sameAs, path).toContain("https://github.com/afewvowels");
   }
 });
+
+test("every page has exactly one main landmark", async ({ page }) => {
+  for (const path of ["/", "/galleries/games-and-mods", "/galleries/ai-playground/archive", "/about"]) {
+    await page.goto(path);
+    await expect(page.getByRole("main"), path).toHaveCount(1);
+  }
+});
